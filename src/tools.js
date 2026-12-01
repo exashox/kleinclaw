@@ -1147,11 +1147,14 @@ function syncTool(config) {
     name: "kleinanzeigen_sync",
     label: "Kleinanzeigen Sync",
     description:
-      "Compare published local ads (default 5, max 20) with Kleinanzeigen in one browser run (oldest " +
-      "sync first). Online changes are taken over locally when the local ad is unchanged; " +
-      "local changes are reported as local_ahead, changes on both sides as conflict. " +
-      "The browser run stops 60 s before timeoutMs and returns a partial result; ads it " +
-      "did not reach are not_checked. Nothing is changed on Kleinanzeigen.",
+      "Sync local ads with Kleinanzeigen. Stage 1 reads \"Meine Anzeigen\" for all ads: " +
+      "republished ads get their new ID (idRelinked), ads not listed are missing_online, " +
+      "online ads without a local ad are in overview.onlineOnly. Stage 2 compares up to " +
+      "maxAds listed ads in detail (default 5, max 20). Online changes are taken over " +
+      "locally when the local ad is unchanged; local changes are reported as local_ahead, " +
+      "changes on both sides as conflict. The browser run stops 60 s before timeoutMs and " +
+      "returns a partial result; ads it did not reach are not_checked. Nothing is changed " +
+      "on Kleinanzeigen.",
     parameters: objectSchema(
       {
         confirm: confirmSchema,

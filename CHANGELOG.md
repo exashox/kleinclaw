@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.14 - 2026-12-01
+
+- sync works in two stages. Stage 1 reads "Meine Anzeigen" (new read-only
+  miniclaw command `own-ads`, strict: an incomplete list fails instead of
+  leaving ads out) and matches it with the local ads:
+  - an ad whose stored ID is gone but whose title matches exactly one unclaimed
+    online ad was republished: the new ID is saved in `ad.yaml`
+    (`idRelinked`, `previousKleinanzeigenId`; dry run only reports it). Before,
+    such ads showed up as `deleted_online` because the old ID's page says
+    "Gelöscht"
+  - ads not listed at all are `missing_online` (reliable), several title
+    matches `ambiguous_online`
+  - online ads without a local ad are listed in `overview.onlineOnly`
+  - each checked ad carries its `onlineState` from the list
+- stage 2, the detail check, only covers listed ads; republished ads and ads
+  whose listed title or state differs come first
+- without a readable list the sync works as before (`overview.available:
+  false`)
+
 ## 0.5.13 - 2026-11-27
 
 - sync: when the browser run ends early (lost browser connection, browser

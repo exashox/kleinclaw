@@ -461,9 +461,22 @@ browser but changes nothing on Kleinanzeigen.
 
 #### Two-way sync
 
-`kleinanzeigen_sync` checks published ads in one browser run (`maxAds`, default
-5, at most 20), the ones
-synced longest ago first. `online_hash` and `last_synced_on` in `ad.yaml`
+`kleinanzeigen_sync` works in two stages. First it reads "Meine Anzeigen" (the
+account's ad list, one request per page) and matches it with the local ads:
+
+- listed under the stored ID: the ad goes on to the detail check;
+- not listed under its ID, but exactly one unclaimed online ad has the same
+  title: the ad was republished; the new ID is saved in `ad.yaml`
+  (`idRelinked: "relinked"`, `previousKleinanzeigenId`; only reported in a dry
+  run);
+- not listed at all: `missing_online`; several title matches:
+  `ambiguous_online` with `onlineCandidates`;
+- online ads without a local ad are listed in `overview.onlineOnly`.
+
+If the list cannot be read completely, the sync falls back to the detail check
+alone (`overview.available: false`). Then it checks published ads in one
+browser run (`maxAds`, default 5, at most 20): republished ads and ads whose
+listed title or state differs first, then the ones synced longest ago. `online_hash` and `last_synced_on` in `ad.yaml`
 remember the live state of the last sync; both are excluded from the content
 hash. Per ad it decides:
 
@@ -474,8 +487,10 @@ hash. Per ad it decides:
 | changed | changed | `conflict`: nothing written, the user decides per field |
 | any | equal | `in_sync` |
 
-Ads that are not online any more are reported as `not_found_online`, ads whose
-page could not be read as `download_failed` with the reason. When the call
+Without the overview, ads whose page is not found are reported as
+`not_found_online`; ads whose page could not be read are `download_failed` with
+the reason. A browser run that ends early (time limit, lost browser connection)
+reports the ads it did not reach as `not_checked`. When the call
 passes `timeoutMs`, the browser run stops 60 seconds earlier, so the agent still
 gets the ads read so far (`partial: true`); the ads it did not reach are
 `not_checked`.

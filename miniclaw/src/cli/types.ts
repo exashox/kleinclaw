@@ -29,6 +29,7 @@ export type Command =
   | "market-search"
   | "messages"
   | "send-message"
+  | "own-ads"
   | "help"
   | "version";
 

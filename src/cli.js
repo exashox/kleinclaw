@@ -5014,6 +5014,177 @@ export async function syncCheckKleinanzeigenAd(params = {}, config = {}, { now =
   }
 }
 
+const MAX_ONLINE_ONLY_REPORTED = 50;
+
+function countStatuses(results) {
+  return results.reduce((total, entry) => {
+    total[entry.status] = (total[entry.status] ?? 0) + 1;
+    return total;
+  }, {});
+}
+
+/** Title for matching an ad across a republication: no state label, case, or spacing. */
+function titleKey(title) {
+  return String(title ?? "")
+    .replace(ONLINE_TITLE_LABEL_RE, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** The account's ads from "Meine Anzeigen"; available only when the list was read completely. */
+async function readOwnAdsOverview(config) {
+  let result;
+  try {
+    result = await runBrowserRead("own_ads", "own-ads", [], config);
+  } catch (error) {
+    return { available: false, reason: `overview not readable: ${error?.message ?? String(error)}` };
+  }
+  if (result.ok && result.status === "ok" && Array.isArray(result.ads)) {
+    return {
+      available: true,
+      ads: result.ads
+        .filter((ad) => ad && /^\d{6,15}$/.test(String(ad.id ?? "")))
+        .map((ad) => ({
+          id: String(ad.id),
+          title: String(ad.title ?? ""),
+          state: typeof ad.state === "string" ? ad.state.toLowerCase() : null,
+        })),
+    };
+  }
+  return {
+    available: false,
+    reason: result.ok && result.status === "not_logged_in"
+      ? "the browser is not logged in to Kleinanzeigen"
+      : result.timedOut
+        ? "reading \"Meine Anzeigen\" timed out"
+        : "\"Meine Anzeigen\" could not be read completely",
+  };
+}
+
+/**
+ * Stage 1 of the sync: match local ads with "Meine Anzeigen". Ads listed
+ * under their ID go on to the detail check; an ad whose ID is gone but whose
+ * title matches exactly one unclaimed online ad was republished and gets
+ * that ID (written unless dryRun); the rest is missing online.
+ */
+async function reconcileWithOwnAds(candidates, config, { dryRun, scoped }) {
+  const overview = await readOwnAdsOverview(config);
+  if (!overview.available) {
+    return { ...overview, results: [], present: candidates, onlineOnly: [], onlineCount: null };
+  }
+  const roots = await configuredAdRoots(config);
+  const byId = new Map(overview.ads.map((ad) => [ad.id, ad]));
+  const claimed = new Set(
+    (await collectLocalAds(config))
+      .map((ad) => (ad.summary.id ? String(ad.summary.id) : null))
+      .filter(Boolean),
+  );
+  const results = [];
+  const relinked = [];
+  const flagged = [];
+  const unchanged = [];
+  for (const ad of candidates) {
+    const listed = byId.get(String(ad.summary.id));
+    if (listed) {
+      const entry = { ...ad, onlineState: listed.state };
+      const attention = titleKey(listed.title) !== titleKey(ad.summary.title) ||
+        (listed.state !== null && listed.state !== "active");
+      (attention ? flagged : unchanged).push(entry);
+      continue;
+    }
+    const key = titleKey(ad.summary.title);
+    const matches = key
+      ? overview.ads.filter((online) => titleKey(online.title) === key && !claimed.has(online.id))
+      : [];
+    const reference = {
+      internalId: ad.summary.internalId,
+      kleinanzeigenId: ad.summary.id,
+      title: ad.summary.title,
+      adDirectory: displayPathForAd(
+        path.dirname(ad.adConfigPath),
+        roots.find((root) => pathIsInside(ad.adConfigPath, root)) ?? ad.root,
+      ),
+    };
+    if (matches.length === 1) {
+      const newId = matches[0].id;
+      claimed.add(newId);
+      if (!dryRun) {
+        const text = await fs.readFile(ad.adConfigPath, "utf8");
+        await fs.writeFile(ad.adConfigPath, setYamlTopLevelScalar(text, "id", newId), "utf8");
+      }
+      relinked.push({
+        ...ad,
+        summary: { ...ad.summary, id: newId },
+        relinkedFrom: String(ad.summary.id),
+        onlineState: matches[0].state,
+      });
+      continue;
+    }
+    results.push({
+      ...reference,
+      status: matches.length ? "ambiguous_online" : "missing_online",
+      ...(matches.length
+        ? { onlineCandidates: matches.slice(0, 5).map((online) => ({ kleinanzeigenId: online.id, state: online.state })) }
+        : {}),
+    });
+  }
+  const onlineOnly = scoped
+    ? []
+    : overview.ads
+      .filter((online) => !claimed.has(online.id))
+      .slice(0, MAX_ONLINE_ONLY_REPORTED)
+      .map((online) => ({ kleinanzeigenId: online.id, title: online.title.slice(0, 200), state: online.state }));
+  return {
+    available: true,
+    results,
+    // Republished and conspicuous ads get their detail check first.
+    present: [...relinked, ...flagged, ...unchanged],
+    onlineOnly,
+    onlineCount: overview.ads.length,
+  };
+}
+
+function syncOverviewNextActions(counts, overview, results = []) {
+  const nextActions = [];
+  if (overview && !overview.available) {
+    nextActions.push(
+      `"Meine Anzeigen" was not available (${overview.reason}); ads were checked one by one ` +
+        "as before, so not_found_online may also mean a stale ID",
+    );
+  }
+  const relinks = results.filter((entry) => entry.idRelinked);
+  if (relinks.some((entry) => entry.idRelinked === "relinked")) {
+    nextActions.push(
+      "relinked ads were republished on Kleinanzeigen under a new ID; the new ID is saved in " +
+        "ad.yaml (previousKleinanzeigenId shows the old one). Tell the user",
+    );
+  }
+  if (relinks.some((entry) => entry.idRelinked === "would_relink")) {
+    nextActions.push("dry run: run again without dryRun to save the new IDs of republished ads");
+  }
+  if (counts.missing_online) {
+    nextActions.push(
+      "missing_online ads are not in \"Meine Anzeigen\" under their ID or title (deleted, sold, " +
+        "or expired). Ask the user what happened; do not republish, delete, or mark them sold " +
+        "on your own",
+    );
+  }
+  if (counts.ambiguous_online) {
+    nextActions.push(
+      "ambiguous_online: several online ads have this title; ask the user which " +
+        "onlineCandidates ID belongs to the local ad",
+    );
+  }
+  if (overview?.onlineOnly?.length) {
+    nextActions.push(
+      "overview.onlineOnly lists online ads without a local ad; mention them to the user, " +
+        "kleinanzeigen_download can fetch them",
+    );
+  }
+  return nextActions;
+}
+
 export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new Date() } = {}) {
   if (params.confirm !== true) {
     throw new Error("confirm must be true before opening the live browser for a sync");
@@ -5051,19 +5222,48 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
   candidates.sort((left, right) =>
     (left.summary.lastSyncedOn ?? "").localeCompare(right.summary.lastSyncedOn ?? ""),
   );
+  const cliConfig = candidates.length ? resolveCliConfig(config) : null;
+  if (cliConfig) {
+    await assertConfiguredFiles(cliConfig);
+  }
+
+  // Stage 1: "Meine Anzeigen" says in one read which ads are online, fixes
+  // stale IDs, and finds ads that exist only online.
+  const overview = candidates.length
+    ? await reconcileWithOwnAds(candidates, config, { dryRun, scoped: internalIds.length > 0 })
+    : null;
+  const overviewResults = overview?.results ?? [];
+  if (overview?.available) {
+    candidates = overview.present;
+  }
+
   const selected = candidates.slice(0, maxAds);
   const base = {
     operation: "sync",
     dryRun,
     remaining: candidates.length - selected.length,
     skipped,
+    overview: overview
+      ? {
+        available: overview.available,
+        ...(overview.available
+          ? { onlineAds: overview.onlineCount, onlineOnly: overview.onlineOnly }
+          : { reason: overview.reason }),
+      }
+      : { available: false, reason: "nothing to check" },
   };
   if (!selected.length) {
-    return { ok: true, ...base, checked: 0, results: [], counts: {}, ...localSuccessProcessFields() };
+    return {
+      ok: true,
+      ...base,
+      checked: 0,
+      results: overviewResults,
+      counts: countStatuses(overviewResults),
+      nextActions: syncOverviewNextActions(countStatuses(overviewResults), overview),
+      ...localSuccessProcessFields(),
+    };
   }
 
-  const cliConfig = resolveCliConfig(config);
-  await assertConfiguredFiles(cliConfig);
   const download = await downloadOnlineAds(selected.map((ad) => ad.summary.id), cliConfig, {
     timeoutMs: syncProcessTimeoutMs(params, cliConfig),
   });
@@ -5073,11 +5273,16 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
   const endedEarly = timedOut || download.result.ok !== true;
   try {
     if (download.onlineById.size === 0 && download.failedById.size === 0) {
-      return downloadFailurePayload(base, download, config, cliConfig);
+      return {
+        ...downloadFailurePayload(base, download, config, cliConfig),
+        results: overviewResults,
+        counts: countStatuses(overviewResults),
+        nextActions: syncOverviewNextActions(countStatuses(overviewResults), overview, overviewResults),
+      };
     }
     const context = { hashing: download.hashing, builtinCategories: await loadBuiltinCategories() };
     const redactions = buildRedactions({ ...config, ...cliConfig });
-    const results = [];
+    const results = [...overviewResults];
     for (const ad of selected) {
       const reference = {
         internalId: ad.summary.internalId,
@@ -5087,6 +5292,10 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
           path.dirname(ad.adConfigPath),
           roots.find((root) => pathIsInside(ad.adConfigPath, root)) ?? ad.root,
         ),
+        ...(ad.onlineState ? { onlineState: ad.onlineState } : {}),
+        ...(ad.relinkedFrom
+          ? { previousKleinanzeigenId: ad.relinkedFrom, idRelinked: dryRun ? "would_relink" : "relinked" }
+          : {}),
       };
       const onlineEntry = download.onlineById.get(String(ad.summary.id));
       const failure = download.failedById.get(String(ad.summary.id));
@@ -5100,7 +5309,14 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
       }
       if (!onlineEntry) {
         // After an early end, a missing ad was most likely not reached yet.
-        results.push({ ...reference, status: endedEarly ? "not_checked" : "not_found_online" });
+        if (endedEarly) {
+          results.push({ ...reference, status: "not_checked" });
+        } else if (overview?.available) {
+          // Listed in "Meine Anzeigen", so it exists; only its page was not read.
+          results.push({ ...reference, status: "download_failed", error: "ad page not found, but the ad is listed online" });
+        } else {
+          results.push({ ...reference, status: "not_found_online" });
+        }
         continue;
       }
       const assessment = await assessAgainstOnline(ad.adConfigPath, onlineEntry, context);
@@ -5160,11 +5376,8 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
       results.push(entry);
     }
 
-    const counts = results.reduce((total, entry) => {
-      total[entry.status] = (total[entry.status] ?? 0) + 1;
-      return total;
-    }, {});
-    const nextActions = [];
+    const counts = countStatuses(results);
+    const nextActions = syncOverviewNextActions(counts, overview, results);
     if (counts.pulled) {
       nextActions.push("tell the user which online changes were taken over locally");
     }

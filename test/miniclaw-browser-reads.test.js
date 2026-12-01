@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { runMarketSearch, runMessages, RESULT_MARKER } from "../miniclaw/dist/cli/browser-reads.js";
+import { runMarketSearch, runMessages, runOwnAds, RESULT_MARKER } from "../miniclaw/dist/cli/browser-reads.js";
 import { parseArgs } from "../miniclaw/dist/cli/parser.js";
 import {
   buildMarketSearchUrl,
@@ -374,5 +374,49 @@ describe("read options", () => {
       limit: 5,
       includeBuyerConversations: true,
     });
+  });
+});
+
+describe("miniclaw own-ads command", () => {
+  function session(pages, { loggedIn = true } = {}) {
+    return async () => ({
+      page: {
+        url: "about:blank",
+        async goto(url) {
+          this.url = loggedIn ? url : "https://www.kleinanzeigen.de/m-einloggen.html";
+        },
+        async evaluate(script) {
+          const page = Number(/pageNum=(\d+)/.exec(script)[1]);
+          return JSON.stringify(pages[page]);
+        },
+      },
+      async close() {},
+    });
+  }
+  const argv = ["node", "miniclaw", "own-ads", "--allow-live-browser"];
+
+  it("lists every page of \"Meine Anzeigen\"", async () => {
+    const pages = {
+      1: { ads: [{ id: 3100000001, title: "Lampe", state: "active", price: "30" }], paging: { pageNum: 1, last: 2, next: 2 } },
+      2: { ads: [{ id: 3100000002, title: "Stuhl", state: "paused" }], paging: { pageNum: 2, last: 2 } },
+    };
+    const { code, stdout } = await captureConsole(() => runOwnAds(parseArgs(argv), null, session(pages)));
+    assert.equal(code, 0);
+    const result = JSON.parse(stdout.find((line) => line.startsWith(RESULT_MARKER)).slice(RESULT_MARKER.length));
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.ads.map((ad) => [ad.id, ad.title, ad.state]), [
+      ["3100000001", "Lampe", "active"],
+      ["3100000002", "Stuhl", "paused"],
+    ]);
+  });
+
+  it("fails instead of returning an incomplete list, and reports a missing login", async () => {
+    const broken = { 1: { ads: [{ id: 1, state: "active" }, "junk"], paging: { pageNum: 1, last: 1 } } };
+    const incomplete = await captureConsole(() => runOwnAds(parseArgs(argv), null, session(broken)));
+    assert.equal(incomplete.code, 1);
+
+    const loggedOut = await captureConsole(() => runOwnAds(parseArgs(argv), null, session({}, { loggedIn: false })));
+    const line = loggedOut.stdout.find((entry) => entry.startsWith(RESULT_MARKER));
+    assert.equal(JSON.parse(line.slice(RESULT_MARKER.length)).status, "not_logged_in");
   });
 });

@@ -21,6 +21,7 @@ import {
   type MessageboxResult,
   type MessageboxSendResult,
 } from "../messagebox.js";
+import { fetchPublishedAds } from "../published-ads.js";
 import { errorMessage } from "../value-guards.js";
 import { type Workspace } from "../workspace.js";
 import { type ParsedArgs } from "./types.js";
@@ -170,6 +171,60 @@ export async function runMessages(
 }
 
 const KLEINANZEIGEN_PAGE = /^https:\/\/(www\.)?kleinanzeigen\.de\//;
+
+export interface OwnAdSummary {
+  id: string;
+  title: string;
+  state: string | null;
+  price: string | number | null;
+  endDate: string | null;
+}
+
+function primitive(value: unknown): string | number | null {
+  return typeof value === "string" || typeof value === "number" ? value : null;
+}
+
+/**
+ * Lists the account's ads from the "Meine Anzeigen" JSON. Strict: a list that
+ * is not complete fails instead of leaving ads out, so a caller can rely on
+ * "not listed" meaning "not online".
+ */
+export async function runOwnAds(
+  parsed: ParsedArgs,
+  workspace: Workspace | null,
+  openSession: OpenReadSession = openLiveReadSession,
+): Promise<number> {
+  return await withReadSession(parsed, workspace, openSession, async (page) => {
+    await page.goto(`${ROOT_URL}/m-meine-anzeigen.html`, {
+      timeout: PAGE_TIMEOUT_MS,
+      waitUntil: "domcontentloaded",
+    });
+    if (!/^https:\/\/(www\.)?kleinanzeigen\.de\/m-meine-anzeigen/.test(page.url)) {
+      return { status: "not_logged_in" };
+    }
+    const ads = await fetchPublishedAds(
+      async (url) => ({
+        content: await page.evaluate(
+          `fetch(${JSON.stringify(url)}, { credentials: "include", headers: { Accept: "application/json" } })` +
+            `.then((response) => { if (!response.ok) throw new Error("HTTP " + response.status); return response.text(); })`,
+        ),
+      }),
+      { rootUrl: ROOT_URL, strict: true },
+    );
+    return {
+      status: "ok",
+      count: ads.length,
+      fields: ads[0] ? Object.keys(ads[0]).sort() : [],
+      ads: ads.map((ad): OwnAdSummary => ({
+        id: String(ad.id),
+        title: typeof ad.title === "string" ? ad.title : "",
+        state: typeof ad.state === "string" ? ad.state : null,
+        price: primitive(ad.price),
+        endDate: typeof ad.endDate === "string" ? ad.endDate : null,
+      })),
+    };
+  });
+}
 
 /** Sends one reply after re-checking the conversation in the page. */
 export async function runSendMessage(

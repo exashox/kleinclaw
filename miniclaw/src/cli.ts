@@ -8,7 +8,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runMarketSearch, runMessages, runSendMessage } from "./cli/browser-reads.js";
+import { runMarketSearch, runMessages, runOwnAds, runSendMessage } from "./cli/browser-reads.js";
 import { VERSION, usage } from "./cli/help.js";
 import {
   createDefaultConfig,
@@ -79,6 +79,8 @@ export async function run(
       return runMessages(parsed, workspace);
     case "send-message":
       return runSendMessage(parsed, workspace);
+    case "own-ads":
+      return runOwnAds(parsed, workspace);
     case "publish":
     case "update":
     case "delete":

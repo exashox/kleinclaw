@@ -60,6 +60,7 @@ Commands:
   market-search - reads comparable listings and their price spread (read-only)
   messages - reads conversations of the message box (read-only)
   send-message - sends one reply in a conversation about one of the account's ads
+  own-ads  - lists the account's ads from "Meine Anzeigen" (read-only)
   --
   help     - displays this help
   version  - displays the application version

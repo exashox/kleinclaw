@@ -49,8 +49,17 @@ async function setAdField(directory, key, value) {
   await fs.writeFile(adPath, text.replace(new RegExp(`^${key}:.*$`, "m"), `${key}: ${value}`), "utf8");
 }
 
-function fakeKleinanzeigen(onlineAds, calls = []) {
+function fakeKleinanzeigen(onlineAds, calls = [], { ownAds = null } = {}) {
   return async (argv) => {
+    if (argv.includes("own-ads")) {
+      // Without an overview the sync falls back to checking ads one by one.
+      return ownAds
+        ? {
+          stdout: `KLEINCLAW_RESULT ${JSON.stringify({ status: "ok", count: ownAds.length, ads: ownAds })}\n`,
+          stderr: "", code: 0, signal: null, termination: "exit",
+        }
+        : { stdout: "", stderr: "own-ads failed", code: 1, signal: null, termination: "exit" };
+    }
     calls.push(argv);
     const dirArg = argv.find((arg) => arg.startsWith("--download-dir="));
     const idsArg = argv.find((arg) => arg.startsWith("--ads="));
@@ -336,6 +345,63 @@ describe("two-way sync with Kleinanzeigen", () => {
     assert.ok(result.nextActions.some((action) => /sold: true/.test(action)), "suggests marking it sold");
   });
 
+  it("matches local ads with \"Meine Anzeigen\": relinks republished ads, reports missing ones", async () => {
+    const { adRoot, config } = await workspace();
+    const lamp = await publishedAd(adRoot, "lamp", {
+      internalId: 1, id: "3100000001", title: "Schreibtischlampe Metall", price: 30,
+    });
+    const chair = await publishedAd(adRoot, "chair", {
+      internalId: 2, id: "3100000002", title: "Bürostuhl mit Armlehnen", price: 40,
+    });
+    await publishedAd(adRoot, "shelf", {
+      internalId: 3, id: "3100000003", title: "Regal Buche", price: 25,
+    });
+    const online = {
+      3100000001: { title: "Schreibtischlampe Metall", description: "Gut erhalten.", category: "210/217", price: 30 },
+      3199999999: { title: "Bürostuhl mit Armlehnen", description: "Gut erhalten.", category: "210/217", price: 40 },
+    };
+    const ownAds = [
+      { id: "3100000001", title: "Schreibtischlampe Metall", state: "active" },
+      { id: "3199999999", title: "Bürostuhl  mit Armlehnen", state: "active" },
+      { id: "3188888888", title: "Fahrrad 28 Zoll", state: "paused" },
+    ];
+    const calls = [];
+    const runner = fakeKleinanzeigen(online, calls, { ownAds });
+
+    const dry = await syncKleinanzeigenAds({ confirm: true, dryRun: true }, { ...config, commandRunner: runner });
+    const dryById = Object.fromEntries(dry.results.map((entry) => [entry.internalId, entry]));
+    assert.equal(dryById[1].status, "in_sync");
+    assert.equal(dryById[1].onlineState, "active");
+    assert.equal(dryById[2].status, "in_sync");
+    assert.equal(dryById[2].idRelinked, "would_relink");
+    assert.equal(dryById[2].kleinanzeigenId, "3199999999");
+    assert.equal(dryById[2].previousKleinanzeigenId, "3100000002");
+    assert.equal(dryById[3].status, "missing_online");
+    assert.deepEqual(dry.overview.onlineOnly, [{ kleinanzeigenId: "3188888888", title: "Fahrrad 28 Zoll", state: "paused" }]);
+    assert.ok(calls[0].includes("--ads=3199999999,3100000001"), "relinked first, missing ad not downloaded");
+    assert.equal((await readAd(chair)).id, 3100000002, "dry run writes nothing");
+    assert.ok(dry.nextActions.some((action) => /missing_online/.test(action)));
+    assert.ok(dry.nextActions.some((action) => /onlineOnly/.test(action)));
+
+    const real = await syncKleinanzeigenAds({ confirm: true }, { ...config, commandRunner: runner });
+    const realById = Object.fromEntries(real.results.map((entry) => [entry.internalId, entry]));
+    assert.equal(realById[2].idRelinked, "relinked");
+    assert.equal((await readAd(chair)).id, 3199999999, "new ID saved");
+    assert.equal((await readAd(lamp)).id, 3100000001);
+    assert.ok(real.nextActions.some((action) => /new ID is saved/.test(action)));
+  });
+
+  it("falls back to the detail check when \"Meine Anzeigen\" cannot be read", async () => {
+    const { adRoot, config } = await workspace();
+    await publishedAd(adRoot, "lamp", {
+      internalId: 1, id: "3100000001", title: "Schreibtischlampe Metall", price: 30,
+    });
+    const runner = fakeKleinanzeigen({});
+    const result = await syncKleinanzeigenAds({ confirm: true, dryRun: true }, { ...config, commandRunner: runner });
+    assert.equal(result.overview.available, false);
+    assert.ok(result.nextActions.some((action) => /was not available/.test(action)));
+  });
+
   it("does not report ads as missing online when the browser connection is lost", async () => {
     const { adRoot, config } = await workspace();
     await publishedAd(adRoot, "lamp", {
@@ -375,6 +441,9 @@ describe("two-way sync with Kleinanzeigen", () => {
     const download = fakeKleinanzeigen(online);
     const timeouts = [];
     const runner = async (argv, options) => {
+      if (argv.includes("own-ads")) {
+        return download(argv);
+      }
       timeouts.push(options.timeoutMs);
       const result = await download(argv);
       return { ...result, code: null, signal: "SIGKILL", termination: "timeout" };

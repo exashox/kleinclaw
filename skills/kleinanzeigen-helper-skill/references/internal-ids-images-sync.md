@@ -98,15 +98,29 @@ old and the new Kleinanzeigen ID (`previousId` in the outcome).
 
 ### Sync with kleinanzeigen.de
 
-- `kleinanzeigen_sync` checks up to 20 published ads in one browser run and
-  takes over online edits automatically when the local ad is unchanged
-  (`pulled`). Report per ad: internal ID, title, status, and what was taken
-  over.
+- `kleinanzeigen_sync` first reads "Meine Anzeigen" (all own ads in one go),
+  then checks up to 20 of the ads found there in detail and takes over online
+  edits automatically when the local ad is unchanged (`pulled`). Report per
+  ad: internal ID, title, status, and what was taken over.
+- `idRelinked: "relinked"`: the ad was republished on Kleinanzeigen and got a
+  new ID; the sync found it by its title and saved the new ID
+  (`previousKleinanzeigenId` is the old one). Tell the user in one line;
+  nothing else to do. `would_relink` in a dry run.
+- `missing_online`: the ad is not in "Meine Anzeigen", neither under its ID
+  nor under its title (deleted, sold, or expired). This is reliable. Ask the
+  user what happened; do not republish, delete, or mark it sold on your own.
+- `ambiguous_online`: several online ads have this title; ask the user which
+  of `onlineCandidates` is the right one.
+- `overview.onlineOnly`: online ads without a local ad. Mention them;
+  `kleinanzeigen_download` can fetch them.
+- `overview.available: false`: "Meine Anzeigen" could not be read, the ads
+  were checked one by one as before. Then `not_found_online` may also be a
+  stale ID; say so instead of calling the ad gone.
 - `local_ahead`: local edits not online yet; offer a scoped
   `kleinanzeigen_update`.
 - `conflict`: both sides changed. Show the differences and ask per field.
-- `not_found_online`: the ad may be deleted, expired, or paused. Ask before
-  changing anything.
+- `not_found_online` (only without overview): the ad may be deleted,
+  expired, paused, or have a stale ID. Ask before changing anything.
 - `deleted_online` / `sold_online`: the ad page in the logged-in browser marks
   the ad as deleted or sold. Nothing was taken over. Kleinanzeigen shows a sold
   ad as "Gelöscht" too, so ask the user whether the item was sold. If yes, mark
@@ -118,9 +132,10 @@ old and the new Kleinanzeigen ID (`previousId` in the outcome).
   be read. The page structure is saved in `pageDiagnostics.file`
   (`relativeToConfig`: next to the miniclaw `config.yaml`). Name the file to
   the user; do not print or interpret its content.
-- `not_checked` (with `partial: true`): the browser run hit its time limit
-  before it reached these ads. Report what was checked and offer another sync
-  with a smaller `maxAds`; do not call this a failure of those ads.
+- `not_checked` (with `partial: true`): the browser run ended before it
+  reached these ads (time limit, or the browser connection was lost). Report
+  what was checked and offer another sync; do not call this a failure of those
+  ads and never say they are gone.
 - When the user wants a daily sync, suggest an OpenClaw cron job that asks you
   to run `kleinanzeigen_sync` and report; do not loop it yourself.
 
