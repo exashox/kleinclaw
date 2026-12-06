@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="KleinClaw logo">
+  <title>KleinClaw</title>
+  <defs>
+    <radialGradient id="bg" cx="0.62" cy="0.38" r="0.8">
+      <stop offset="0" stop-color="#2a1a2c"/>
+      <stop offset="1" stop-color="#110c16"/>
+    </radialGradient>
+    <linearGradient id="clawFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff5d47"/>
+      <stop offset="1" stop-color="#d32d27"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="512" height="512" rx="112"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g clip-path="url(#frame)">
+    <path d="M 140 350 L 96 418 L 50 560" fill="none" stroke="#b5241e" stroke-width="50" stroke-linecap="round" stroke-linejoin="round"/>
+    <ellipse cx="98" cy="416" rx="38" ry="32" transform="rotate(-55 98 416)" fill="#c62a23"/>
+    <g transform="translate(214 300) rotate(-36) scale(0.84)">
+      <path d="M 18 0 L 66 -60 L 272 -60 Q 294 -60 294 -38 L 294 38 Q 294 60 272 60 L 66 60 Z" fill="#fff1d6"/>
+      <g transform="translate(212 0)" fill="none" stroke="#1b1422" stroke-linecap="round">
+        <path d="M 20 -26 A 35 35 0 1 0 20 26" stroke-width="13"/>
+        <path d="M -48 -9 L 2 -9 M -48 11 L -2 11" stroke-width="10"/>
+      </g>
+      <path d="M -40 80 C 40 122 160 96 190 26 C 164 36 146 38 126 36 L 114 24 L 102 38 C 76 38 46 32 20 24 Z" fill="#c62a23"/>
+      <ellipse cx="-30" cy="0" rx="104" ry="92" fill="url(#clawFill)"/>
+      <path d="M -40 -78 C 30 -132 150 -118 196 -40 C 168 -50 150 -52 128 -46 L 118 -34 L 104 -46 C 80 -42 50 -34 20 -24 Z" fill="#ff5d47"/>
+      <path d="M -108 -30 A 84 76 0 0 1 -40 -82" fill="none" stroke="#ff9a80" stroke-opacity="0.6" stroke-width="12" stroke-linecap="round"/>
+      <circle cx="-62" cy="22" r="9" fill="#b5241e" fill-opacity="0.5"/>
+      <circle cx="-38" cy="44" r="6.5" fill="#b5241e" fill-opacity="0.5"/>
+      <circle cx="-80" cy="50" r="6" fill="#b5241e" fill-opacity="0.5"/>
+    </g>
+  </g>
+</svg>
