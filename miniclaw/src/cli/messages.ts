@@ -73,6 +73,7 @@ export function sideEffectDoneMessage(
 }
 
 export interface AttemptFailureEvent {
+  adId?: number | null;
   attempt?: number;
   errorMessage?: string;
   errorName?: string;
@@ -89,14 +90,22 @@ export function attemptFailureLines(
 ): string[] {
   const lines: string[] = [];
   for (const event of events) {
+    const reason = [event.errorName, event.errorMessage]
+      .filter((part) => typeof part === "string" && part.trim())
+      .join(": ") || "unknown error";
+    if (event.status === "old-ad-not-deleted") {
+      // The new ad is live; only the cleanup of the old one failed.
+      const oldId = event.adId ? `old ad ${event.adId}` : "old ad";
+      lines.push(
+        `Publish warning: ${event.title}: new ad is live, but ${oldId} was not deleted: ${reason}`,
+      );
+      continue;
+    }
     if (event.status !== "retry" && event.status !== "failed") {
       continue;
     }
     const label = event.status === "failed" ? "failed" : "retrying";
     const attempt = event.attempt !== undefined ? ` (attempt ${event.attempt})` : "";
-    const reason = [event.errorName, event.errorMessage]
-      .filter((part) => typeof part === "string" && part.trim())
-      .join(": ") || "unknown error";
     lines.push(`Publish ${label}${attempt}: ${event.title}: ${reason}`);
   }
   return lines;

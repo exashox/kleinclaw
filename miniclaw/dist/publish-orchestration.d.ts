@@ -57,7 +57,7 @@ export interface PublishAdsBatchOptions extends PublishBatchBaseOptions {
     keepOldAds?: boolean;
 }
 export type UpdateAdsBatchOptions = PublishBatchBaseOptions;
-export type PublishBatchEventStatus = "failed" | "result-timeout" | "retry" | "skipped-missing" | "skipped-paused" | "success";
+export type PublishBatchEventStatus = "failed" | "old-ad-not-deleted" | "result-timeout" | "retry" | "skipped-missing" | "skipped-paused" | "success";
 export interface PublishBatchEvent {
     adFile: string;
     adId: number | null;

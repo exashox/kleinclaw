@@ -5,6 +5,7 @@ export declare function printDiagnosticLine(status: string, message: string): vo
 export declare function browserCommandMessage(plan: CommandPlan): string;
 export declare function sideEffectDoneMessage(command: Command | string, succeeded: number, failed: number): string;
 export interface AttemptFailureEvent {
+    adId?: number | null;
     attempt?: number;
     errorMessage?: string;
     errorName?: string;

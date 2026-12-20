@@ -27,3 +27,12 @@
   more likely.
 - Treat `Approval timed out` as an OpenClaw/tool approval timing issue, not as a
   Kleinanzeigen runtime failure. Retry only after the user confirms again.
+- Republishing an ad is meant to create a new listing and delete the old one
+  (the free way to push an ad up again). Never switch to `kleinanzeigen_extend`
+  for that: extending costs money.
+- `Publish warning: <title>: new ad is live, but old ad <id> was not deleted`
+  means the publish worked and only the cleanup failed. Do not publish again.
+  Tell the user which old ID is still online and ask them to delete it on
+  kleinanzeigen.de until the plugin can delete it.
+- The free Basis package is chosen automatically on the package page. Never ask
+  the user which package to use.

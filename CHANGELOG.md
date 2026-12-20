@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.20 - 2026-12-20
+
+- publish never republishes an ad that is already live. Waiting for the
+  result and deleting the old ad now run after the attempt loop; a failure
+  there becomes a `Publish warning: … new ad is live, but old ad <id> was not
+  deleted` line instead of a retry. Before, a failed old-ad deletion retried
+  the whole publish and created duplicates
+- deleting ads reads the CSRF token from the page scripts
+  (`webContext.csrfToken`); `<meta name="_csrf">` is gone from
+  "Meine Anzeigen" and stays only as a fallback
+- helper skill: republish means new ad plus deleting the old one (never
+  extend, it costs money), how to read the new warning, Basis is automatic
+
 ## 0.5.19 - 2026-12-20
 
 - package page, verified live: the page draws the package selection from

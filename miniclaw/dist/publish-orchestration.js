@@ -159,13 +159,6 @@ async function runAttemptLoop(loadedAd, result, options) {
         try {
             await maybeDeleteBeforePublish(loadedAd, publishedAds, options);
             await options.publishAd(context);
-            result.events.push(eventFor(loadedAd, options.mode, "success", {
-                attempt,
-            }));
-            await maybeWaitForPublishingResult(loadedAd, result, publishedAds, options);
-            await maybeDeleteAfterPublish(loadedAd, publishedAds, options);
-            result.succeeded += 1;
-            return;
         }
         catch (error) {
             if (isCancellationError(error)) {
@@ -192,7 +185,28 @@ async function runAttemptLoop(loadedAd, result, options) {
                 error,
             }));
             await sleep(retryDelayMs);
+            continue;
         }
+        // The ad is live now. Nothing after this point may start another
+        // attempt, or the same ad gets published twice.
+        result.events.push(eventFor(loadedAd, options.mode, "success", {
+            attempt,
+        }));
+        result.succeeded += 1;
+        try {
+            await maybeWaitForPublishingResult(loadedAd, result, publishedAds, options);
+            await maybeDeleteAfterPublish(loadedAd, publishedAds, options);
+        }
+        catch (error) {
+            if (isCancellationError(error)) {
+                throw error;
+            }
+            result.events.push(eventFor(loadedAd, options.mode, "old-ad-not-deleted", {
+                attempt,
+                error,
+            }));
+        }
+        return;
     }
 }
 export async function runPublishAdsBatch(loadedAds, options) {

@@ -10,6 +10,7 @@ import { By, type WebElement, type WebResponse } from "../web-primitives.js";
 import { csrfTokenFromElement } from "./browser-elements.js";
 
 interface DeletePublishedAdController {
+  webExecute?(jscode: string): Promise<unknown>;
   webFind(type: By, value: string): Promise<WebElement>;
   webOpen(url: string): Promise<void>;
   webRequest(
@@ -54,6 +55,30 @@ function deletionTargetIds(
   return [...ids].sort((left, right) => left - right);
 }
 
+// Since late 2026 the token sits in the page scripts ("webContext.csrfToken");
+// older pages had <meta name="_csrf">. Empty values are skipped.
+export const CSRF_TOKEN_FROM_SCRIPTS_JS = `(() => {
+  for (const script of document.querySelectorAll("script")) {
+    const match = /"csrfToken"\\s*:\\s*"([^"]+)"/.exec(script.textContent || "");
+    if (match) return match[1];
+  }
+  return "";
+})()`;
+
+async function csrfTokenFromPage(controller: DeletePublishedAdController): Promise<string> {
+  if (controller.webExecute) {
+    const token = String(await controller.webExecute(CSRF_TOKEN_FROM_SCRIPTS_JS) ?? "");
+    if (token) {
+      return token;
+    }
+  }
+  const csrfElement = await controller.webFind(
+    By.CSS_SELECTOR,
+    "meta[name=_csrf]",
+  );
+  return await csrfTokenFromElement(csrfElement);
+}
+
 export async function deletePublishedAd(
   controller: DeletePublishedAdController,
   rootUrl: string,
@@ -73,11 +98,7 @@ export async function deletePublishedAd(
   }
 
   await controller.webOpen(`${rootUrl}/m-meine-anzeigen.html`);
-  const csrfElement = await controller.webFind(
-    By.CSS_SELECTOR,
-    "meta[name=_csrf]",
-  );
-  const csrfToken = await csrfTokenFromElement(csrfElement);
+  const csrfToken = await csrfTokenFromPage(controller);
 
   let deleted = false;
   for (const targetId of targetIds) {
