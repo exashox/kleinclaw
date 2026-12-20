@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.19 - 2026-12-20
+
+- package page, verified live: the page draws the package selection from
+  React state. A real mouse click on the Basis label turns "Weiter" into
+  "Anzeige aufgeben"; a radio that is only checked in the DOM made that click a
+  no-op. miniclaw now unchecks such a radio the way React tracks it, clicks
+  the Basis label with a real mouse click, waits for an enabled "Anzeige
+  aufgeben" and re-checks Basis before clicking. Script clicks remain as
+  fallbacks; the 0.5.18 prototype-setter reset is gone
+
 ## 0.5.18 - 2026-12-20
 
 - package page: Basis is now selected in up to four ways until "Anzeige

@@ -4,7 +4,7 @@
  * SPDX-ArtifactOfProjectHomePage: https://github.com/Second-Hand-Friends/kleinanzeigen-bot/
  */
 import { By, Is, TimeoutError } from "../web-primitives.js";
-import { CAPTCHA_IFRAME_SELECTOR, CONFIRMATION_URL_FRAGMENT, IMPRINT_GUIDANCE_SUBMIT_ID, NEXT_STEP_BUTTON_XPATH, NO_IMAGE_HINT_BUTTON_XPATH, PACKAGE_PAGE_XPATH, PACKAGE_PUBLISH_BUTTON_XPATH, PAYMENT_FORM_ID, BASIC_PACKAGE_MARKED_SELECTOR, BASIC_PACKAGE_TITLE_XPATH, selectBasicPackageJs, SUBMIT_BUTTON_XPATH, TRACKING_SCRIPT_TEXT_JS, VISIBILITY_UPSELL_SKIP_BUTTON_XPATH, } from "./constants.js";
+import { CAPTCHA_IFRAME_SELECTOR, CONFIRMATION_URL_FRAGMENT, IMPRINT_GUIDANCE_SUBMIT_ID, NEXT_STEP_BUTTON_XPATH, NO_IMAGE_HINT_BUTTON_XPATH, PACKAGE_PAGE_XPATH, PACKAGE_PUBLISH_BUTTON_XPATH, PAYMENT_FORM_ID, BASIC_PACKAGE_LABEL_SELECTOR, selectBasicPackageJs, SUBMIT_BUTTON_XPATH, TRACKING_SCRIPT_TEXT_JS, VISIBILITY_UPSELL_SKIP_BUTTON_XPATH, } from "./constants.js";
 import { CaptchaEncountered, PublishSubmissionUncertainError, } from "./errors.js";
 import { clickElement } from "./element-helpers.js";
 export async function checkAndWaitForCaptcha(controller, { autoRestart = false, captchaDetectionTimeout, isLoginPage = true, onManualCaptcha, restartDelaySeconds = null, scrollPageDown, } = {}) {
@@ -147,13 +147,17 @@ async function clickSubmitButton(controller, { packageSelectionTimeout = 30, pub
             await element.mouseClick();
         }
     };
+    // Verified live: a real mouse click on the Basis label after "prepare"
+    // turns "Weiter" into "Anzeige aufgeben". Script clicks are fallbacks.
     const steps = [
-        async () => { await runSelection("reset-click"); },
         async () => {
-            await runSelection("mark");
-            await trustedClick(By.CSS_SELECTOR, BASIC_PACKAGE_MARKED_SELECTOR);
+            await runSelection("prepare");
+            await trustedClick(By.CSS_SELECTOR, BASIC_PACKAGE_LABEL_SELECTOR);
         },
-        async () => { await trustedClick(By.XPATH, BASIC_PACKAGE_TITLE_XPATH); },
+        async () => {
+            await runSelection("prepare");
+            await runSelection("label-click");
+        },
         async () => { await runSelection("card"); },
     ];
     for (const step of steps) {

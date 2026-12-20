@@ -14,8 +14,7 @@ import {
   PACKAGE_PAGE_XPATH,
   PACKAGE_PUBLISH_BUTTON_XPATH,
   PAYMENT_FORM_ID,
-  BASIC_PACKAGE_MARKED_SELECTOR,
-  BASIC_PACKAGE_TITLE_XPATH,
+  BASIC_PACKAGE_LABEL_SELECTOR,
   type BasicPackageMode,
   selectBasicPackageJs,
   SUBMIT_BUTTON_XPATH,
@@ -267,13 +266,17 @@ async function clickSubmitButton(
       await element.mouseClick();
     }
   };
+  // Verified live: a real mouse click on the Basis label after "prepare"
+  // turns "Weiter" into "Anzeige aufgeben". Script clicks are fallbacks.
   const steps: Array<() => Promise<void>> = [
-    async () => { await runSelection("reset-click"); },
     async () => {
-      await runSelection("mark");
-      await trustedClick(By.CSS_SELECTOR, BASIC_PACKAGE_MARKED_SELECTOR);
+      await runSelection("prepare");
+      await trustedClick(By.CSS_SELECTOR, BASIC_PACKAGE_LABEL_SELECTOR);
     },
-    async () => { await trustedClick(By.XPATH, BASIC_PACKAGE_TITLE_XPATH); },
+    async () => {
+      await runSelection("prepare");
+      await runSelection("label-click");
+    },
     async () => { await runSelection("card"); },
   ];
 

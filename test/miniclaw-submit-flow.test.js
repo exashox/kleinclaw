@@ -57,8 +57,9 @@ describe("miniclaw submit flow", () => {
 
   function twoStepController({
     packageState = "basic",
-    buttonWhen = (state) => state.selections.length >= 1,
+    buttonWhen = (state) => state.mouseClicks.length > 0,
     packagePage = true,
+    mouseSupport = true,
   } = {}) {
     const clicked = [];
     const selections = [];
@@ -96,12 +97,14 @@ describe("miniclaw submit flow", () => {
         if (value.includes("Wähle nun dein Paket")) {
           return packagePage ? {} : null;
         }
-        if (value.includes("data-kleinclaw-basic") || value.includes("normalize-space(text())='Basis Paket'")) {
-          return {
-            async mouseClick() {
-              state.mouseClicks.push(value);
-            },
-          };
+        if (value.includes("data-kleinclaw-basic-label")) {
+          return mouseSupport
+            ? {
+              async mouseClick() {
+                state.mouseClicks.push(value);
+              },
+            }
+            : {};
         }
         if (value.includes("Anzeige aufgeben") && buttonWhen(state)) {
           return {
@@ -128,22 +131,23 @@ describe("miniclaw submit flow", () => {
       quickDomTimeout: 0,
     });
 
-  it("picks the free Basis package in the two-step flow", async () => {
+  it("picks Basis with a real mouse click on its label", async () => {
     const controller = twoStepController();
 
     assert.equal(await submit(controller), 3431209999);
-    assert.deepEqual(controller.selections, ["reset-click", "check"]);
+    assert.deepEqual(controller.selections, ["prepare", "check"]);
+    assert.equal(controller.state.mouseClicks.length, 1);
     assert.deepEqual(controller.clicked, ["next-step", "publish"]);
   });
 
-  it("falls back to a real mouse click when JS clicks are ignored", async () => {
+  it("falls back to script clicks without mouse click support", async () => {
     const controller = twoStepController({
-      buttonWhen: (state) => state.mouseClicks.length > 0,
+      mouseSupport: false,
+      buttonWhen: (state) => state.selections.includes("label-click"),
     });
 
     assert.equal(await submit(controller), 3431209999);
-    assert.equal(controller.state.mouseClicks.length, 1);
-    assert.match(controller.state.mouseClicks[0], /data-kleinclaw-basic/);
+    assert.deepEqual(controller.selections, ["prepare", "prepare", "label-click", "check"]);
     assert.deepEqual(controller.clicked, ["next-step", "publish"]);
   });
 
@@ -166,7 +170,7 @@ describe("miniclaw submit flow", () => {
 
     await assert.rejects(submit(controller), /publish button did not appear; page: .*Weiter/);
     assert.deepEqual(controller.clicked, ["next-step"]);
-    assert.equal(controller.state.mouseClicks.length, 2);
+    assert.equal(controller.state.mouseClicks.length, 1);
   });
 
   it("fails clearly when no package page follows the next step", async () => {

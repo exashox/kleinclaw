@@ -33,10 +33,10 @@ export const PACKAGE_PAGE_XPATH = "//*[contains(text(), 'Basis Paket') or contai
 // Before a package is chosen this button reads "Weiter"; it only turns into
 // "Anzeige aufgeben" once Basis is selected. Never click "Weiter" here.
 export const PACKAGE_PUBLISH_BUTTON_XPATH = "//*[self::button or @role='button']" +
-    "[contains(normalize-space(.), 'Anzeige aufgeben')]";
-// Trusted-click targets: the radio marked by the "mark" step and the Basis title.
-export const BASIC_PACKAGE_MARKED_SELECTOR = "[data-kleinclaw-basic='1']";
-export const BASIC_PACKAGE_TITLE_XPATH = "//*[normalize-space(text())='Basis Paket']";
+    "[contains(normalize-space(.), 'Anzeige aufgeben')]" +
+    "[not(@disabled) and not(@aria-disabled='true')]";
+// The Basis label, marked by the "prepare" step, gets a real mouse click.
+export const BASIC_PACKAGE_LABEL_SELECTOR = "[data-kleinclaw-basic-label='1']";
 // Selects the free "Basis" package and reports what is checked afterwards:
 // "basic" (Basis checked, no paid package), "unchecked", "paid" or "missing".
 // "describe" returns a structural summary of the package page for diagnostics;
@@ -89,15 +89,15 @@ export const selectBasicPackageJs = (mode) => `(() => {
     }
     return node;
   };
-  if (mode === "reset-click") {
-    // Clear the checked state behind React's back, so the click is a real change.
-    if (basic instanceof HTMLInputElement && basic.checked) {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked").set;
-      setter.call(basic, false);
-    }
-    basic.click();
-  } else if (mode === "mark") {
-    basic.setAttribute("data-kleinclaw-basic", "1");
+  const labelOfBasic = (basic.labels && basic.labels[0]) || basic.closest("label") || basic;
+  if (mode === "prepare") {
+    // The page draws the selection from React state, not from the DOM. A radio
+    // that is checked in the DOM only (e.g. by an earlier script click) makes
+    // the next real click a no-op, so uncheck it the way React tracks it.
+    if (basic.checked === true) basic.checked = false;
+    labelOfBasic.setAttribute("data-kleinclaw-basic-label", "1");
+  } else if (mode === "label-click") {
+    fire(labelOfBasic);
   } else if (mode === "card") {
     fire(cardOf(basic));
   }
