@@ -4,7 +4,7 @@
  * SPDX-ArtifactOfProjectHomePage: https://github.com/Second-Hand-Friends/kleinanzeigen-bot/
  */
 import { By, Is, TimeoutError } from "../web-primitives.js";
-import { CAPTCHA_IFRAME_SELECTOR, CONFIRMATION_URL_FRAGMENT, IMPRINT_GUIDANCE_SUBMIT_ID, NEXT_STEP_BUTTON_XPATH, NO_IMAGE_HINT_BUTTON_XPATH, PACKAGE_PAGE_XPATH, PACKAGE_PUBLISH_BUTTON_XPATH, PAYMENT_FORM_ID, BASIC_PACKAGE_CLICK_ATTEMPTS, selectBasicPackageJs, SUBMIT_BUTTON_XPATH, TRACKING_SCRIPT_TEXT_JS, VISIBILITY_UPSELL_SKIP_BUTTON_XPATH, } from "./constants.js";
+import { CAPTCHA_IFRAME_SELECTOR, CONFIRMATION_URL_FRAGMENT, IMPRINT_GUIDANCE_SUBMIT_ID, NEXT_STEP_BUTTON_XPATH, NO_IMAGE_HINT_BUTTON_XPATH, PACKAGE_PAGE_XPATH, PACKAGE_PUBLISH_BUTTON_XPATH, PAYMENT_FORM_ID, BASIC_PACKAGE_MARKED_SELECTOR, BASIC_PACKAGE_TITLE_XPATH, selectBasicPackageJs, SUBMIT_BUTTON_XPATH, TRACKING_SCRIPT_TEXT_JS, VISIBILITY_UPSELL_SKIP_BUTTON_XPATH, } from "./constants.js";
 import { CaptchaEncountered, PublishSubmissionUncertainError, } from "./errors.js";
 import { clickElement } from "./element-helpers.js";
 export async function checkAndWaitForCaptcha(controller, { autoRestart = false, captchaDetectionTimeout, isLoginPage = true, onManualCaptcha, restartDelaySeconds = null, scrollPageDown, } = {}) {
@@ -132,20 +132,46 @@ async function clickSubmitButton(controller, { packageSelectionTimeout = 30, pub
         // "Naechster Schritt" never publishes, so nothing went out yet.
         throw new PackageSelectionError("package page not shown");
     }
-    // The publish button only appears once the page has registered Basis.
-    for (let variant = 0; variant < BASIC_PACKAGE_CLICK_ATTEMPTS; variant += 1) {
-        const state = String(await controller.webExecute(selectBasicPackageJs(variant)) ?? "");
-        if (state !== "basic") {
-            throw new PackageSelectionError(state || "unknown");
+    // The publish button only appears once the page has registered Basis, and
+    // pages differ in what they react to. Try JS first, then real mouse clicks.
+    const runSelection = async (mode) => {
+        const state = String(await controller.webExecute(selectBasicPackageJs(mode)) ?? "");
+        if (state === "missing" || state === "paid") {
+            throw new PackageSelectionError(state);
         }
+        return state;
+    };
+    const trustedClick = async (by, value) => {
+        const element = await controller.webProbe(by, value, { timeout: quickDomTimeout });
+        if (element?.mouseClick) {
+            await element.mouseClick();
+        }
+    };
+    const steps = [
+        async () => { await runSelection("reset-click"); },
+        async () => {
+            await runSelection("mark");
+            await trustedClick(By.CSS_SELECTOR, BASIC_PACKAGE_MARKED_SELECTOR);
+        },
+        async () => { await trustedClick(By.XPATH, BASIC_PACKAGE_TITLE_XPATH); },
+        async () => { await runSelection("card"); },
+    ];
+    for (const step of steps) {
+        await step();
         const publishButton = await controller.webProbe(By.XPATH, PACKAGE_PUBLISH_BUTTON_XPATH, { timeout: publishButtonTimeout });
-        if (publishButton !== null) {
-            await controller.webSleep(300, 600);
-            await clickElement(publishButton, "Unable to click publish button");
-            return;
+        if (publishButton === null) {
+            continue;
         }
+        // Re-check right before the click: Basis selected, nothing paid.
+        if (await runSelection("check") !== "basic") {
+            continue;
+        }
+        await controller.webSleep(300, 600);
+        await clickElement(publishButton, "Unable to click publish button");
+        return;
     }
-    throw new PackageSelectionError("publish button did not appear");
+    const layout = String(await controller.webExecute(selectBasicPackageJs("describe")) ?? "");
+    throw new PackageSelectionError(`publish button did not appear; page: ${layout}`);
 }
 export async function submitAdForm(controller, ad, options = {}) {
     await clickSubmitButton(controller, options);

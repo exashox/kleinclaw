@@ -94,6 +94,7 @@ export declare class CdpLocator implements WebLocator {
         timeout?: number;
     }): Promise<void>;
     click(): Promise<void>;
+    mouseClick(): Promise<void>;
     fill(value: string): Promise<void>;
     press(key: string): Promise<void>;
     pressSequentially(value: string): Promise<void>;

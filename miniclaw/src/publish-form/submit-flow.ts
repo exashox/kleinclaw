@@ -14,7 +14,9 @@ import {
   PACKAGE_PAGE_XPATH,
   PACKAGE_PUBLISH_BUTTON_XPATH,
   PAYMENT_FORM_ID,
-  BASIC_PACKAGE_CLICK_ATTEMPTS,
+  BASIC_PACKAGE_MARKED_SELECTOR,
+  BASIC_PACKAGE_TITLE_XPATH,
+  type BasicPackageMode,
   selectBasicPackageJs,
   SUBMIT_BUTTON_XPATH,
   TRACKING_SCRIPT_TEXT_JS,
@@ -250,26 +252,52 @@ async function clickSubmitButton(
     throw new PackageSelectionError("package page not shown");
   }
 
-  // The publish button only appears once the page has registered Basis.
-  for (let variant = 0; variant < BASIC_PACKAGE_CLICK_ATTEMPTS; variant += 1) {
-    const state = String(
-      await controller.webExecute(selectBasicPackageJs(variant)) ?? "",
-    );
-    if (state !== "basic") {
-      throw new PackageSelectionError(state || "unknown");
+  // The publish button only appears once the page has registered Basis, and
+  // pages differ in what they react to. Try JS first, then real mouse clicks.
+  const runSelection = async (mode: BasicPackageMode): Promise<string> => {
+    const state = String(await controller.webExecute(selectBasicPackageJs(mode)) ?? "");
+    if (state === "missing" || state === "paid") {
+      throw new PackageSelectionError(state);
     }
+    return state;
+  };
+  const trustedClick = async (by: By, value: string): Promise<void> => {
+    const element = await controller.webProbe(by, value, { timeout: quickDomTimeout });
+    if (element?.mouseClick) {
+      await element.mouseClick();
+    }
+  };
+  const steps: Array<() => Promise<void>> = [
+    async () => { await runSelection("reset-click"); },
+    async () => {
+      await runSelection("mark");
+      await trustedClick(By.CSS_SELECTOR, BASIC_PACKAGE_MARKED_SELECTOR);
+    },
+    async () => { await trustedClick(By.XPATH, BASIC_PACKAGE_TITLE_XPATH); },
+    async () => { await runSelection("card"); },
+  ];
+
+  for (const step of steps) {
+    await step();
     const publishButton = await controller.webProbe(
       By.XPATH,
       PACKAGE_PUBLISH_BUTTON_XPATH,
       { timeout: publishButtonTimeout },
     );
-    if (publishButton !== null) {
-      await controller.webSleep(300, 600);
-      await clickElement(publishButton, "Unable to click publish button");
-      return;
+    if (publishButton === null) {
+      continue;
     }
+    // Re-check right before the click: Basis selected, nothing paid.
+    if (await runSelection("check") !== "basic") {
+      continue;
+    }
+    await controller.webSleep(300, 600);
+    await clickElement(publishButton, "Unable to click publish button");
+    return;
   }
-  throw new PackageSelectionError("publish button did not appear");
+
+  const layout = String(await controller.webExecute(selectBasicPackageJs("describe")) ?? "");
+  throw new PackageSelectionError(`publish button did not appear; page: ${layout}`);
 }
 
 export async function submitAdForm(

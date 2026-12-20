@@ -741,6 +741,32 @@ export class CdpLocator implements WebLocator {
     throwCdpException(response, "Runtime.callFunctionOn failed");
   }
 
+  async mouseClick(): Promise<void> {
+    const handle = await this.resolveElementHandle();
+    if (!handle) {
+      throw timeoutError("HTML element not found");
+    }
+    const response = await this.page.client.send("Runtime.callFunctionOn", {
+      objectId: handle.objectId,
+      functionDeclaration: `(el) => {
+        el.scrollIntoView({ block: "center", inline: "center" });
+        const rect = el.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }`,
+      arguments: [{ objectId: handle.objectId }],
+      returnByValue: true,
+    });
+    throwCdpException(response, "Runtime.callFunctionOn failed");
+    const point = (response.result as { value?: { x?: number; y?: number } } | undefined)?.value;
+    if (typeof point?.x !== "number" || typeof point?.y !== "number") {
+      throw timeoutError("HTML element has no clickable position");
+    }
+    const base = { x: point.x, y: point.y, button: "left", clickCount: 1 };
+    await this.page.client.send("Input.dispatchMouseEvent", { ...base, type: "mouseMoved", button: "none" });
+    await this.page.client.send("Input.dispatchMouseEvent", { ...base, type: "mousePressed" });
+    await this.page.client.send("Input.dispatchMouseEvent", { ...base, type: "mouseReleased" });
+  }
+
   async fill(value: string): Promise<void> {
     const objectId = await this.resolveObjectId();
     if (!objectId) {

@@ -34,12 +34,15 @@ export const PACKAGE_PAGE_XPATH = "//*[contains(text(), 'Basis Paket') or contai
 // "Anzeige aufgeben" once Basis is selected. Never click "Weiter" here.
 export const PACKAGE_PUBLISH_BUTTON_XPATH = "//*[self::button or @role='button']" +
     "[contains(normalize-space(.), 'Anzeige aufgeben')]";
-export const BASIC_PACKAGE_CLICK_ATTEMPTS = 3;
-// Selects the free "Basis" package and reports what is checked afterwards.
-// Variant 0 clicks the radio, 1 its label, 2 the whole Basis card, so the
-// page registers the choice even when the radio already looks checked.
-export const selectBasicPackageJs = (variant) => `(() => {
-  const variant = ${Number(variant)};
+// Trusted-click targets: the radio marked by the "mark" step and the Basis title.
+export const BASIC_PACKAGE_MARKED_SELECTOR = "[data-kleinclaw-basic='1']";
+export const BASIC_PACKAGE_TITLE_XPATH = "//*[normalize-space(text())='Basis Paket']";
+// Selects the free "Basis" package and reports what is checked afterwards:
+// "basic" (Basis checked, no paid package), "unchecked", "paid" or "missing".
+// "describe" returns a structural summary of the package page for diagnostics;
+// the page holds no personal data.
+export const selectBasicPackageJs = (mode) => `(() => {
+  const mode = ${JSON.stringify(mode)};
   const radios = [...document.querySelectorAll("input[type='radio'], [role='radio']")];
   const labelOf = (radio) => {
     const parts = [];
@@ -55,6 +58,21 @@ export const selectBasicPackageJs = (variant) => `(() => {
   };
   const isChecked = (radio) =>
     radio.checked === true || radio.getAttribute("aria-checked") === "true";
+  const short = (text) => String(text || "").replace(/\\s+/g, " ").trim().slice(0, 40);
+  if (mode === "describe") {
+    const radioInfo = radios.slice(0, 12).map((radio) => ({
+      tag: radio.tagName.toLowerCase(),
+      name: radio.getAttribute("name"),
+      value: short(radio.getAttribute("value")),
+      checked: isChecked(radio),
+      label: short(labelOf(radio)),
+    }));
+    const buttons = [...document.querySelectorAll("button, [role='button']")]
+      .map((button) => short(button.textContent) + (button.disabled ? " [disabled]" : ""))
+      .filter(Boolean)
+      .slice(-15);
+    return JSON.stringify({ radios: radioInfo, buttons });
+  }
   const packages = radios.filter((radio) => /Paket/i.test(labelOf(radio)));
   const basic = packages.find((radio) => /Basis/i.test(labelOf(radio)));
   if (!basic) return "missing";
@@ -71,17 +89,23 @@ export const selectBasicPackageJs = (variant) => `(() => {
     }
     return node;
   };
-  if (variant === 0) {
-    if (!isChecked(basic)) basic.click();
-  } else if (variant === 1) {
-    fire((basic.labels && basic.labels[0]) || basic.closest("label") || basic);
-  } else {
+  if (mode === "reset-click") {
+    // Clear the checked state behind React's back, so the click is a real change.
+    if (basic instanceof HTMLInputElement && basic.checked) {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked").set;
+      setter.call(basic, false);
+    }
+    basic.click();
+  } else if (mode === "mark") {
+    basic.setAttribute("data-kleinclaw-basic", "1");
+  } else if (mode === "card") {
     fire(cardOf(basic));
   }
   const groupOf = (radio) => radio.getAttribute("name") || radio.closest("[role='radiogroup']");
   const paid = radios.filter((radio) =>
     radio !== basic && isChecked(radio) && groupOf(basic) && groupOf(radio) === groupOf(basic));
-  return isChecked(basic) && paid.length === 0 ? "basic" : "unchecked";
+  if (paid.length > 0) return "paid";
+  return isChecked(basic) ? "basic" : "unchecked";
 })()`;
 export const IMPRINT_GUIDANCE_SUBMIT_ID = "imprint-guidance-submit";
 export const NO_IMAGE_HINT_BUTTON_XPATH = '//button[contains(., "Ohne Bild veröffentlichen")]';

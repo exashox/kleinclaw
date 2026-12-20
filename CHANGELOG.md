@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.18 - 2026-12-20
+
+- package page: Basis is now selected in up to four ways until "Anzeige
+  aufgeben" appears: a JS click that first clears the pre-set checked state
+  (so React sees a real change), a real CDP mouse click on the Basis radio,
+  one on the "Basis Paket" title, and a click on the card. Right before
+  publishing, miniclaw re-checks that Basis is selected and nothing paid
+- a selected paid package aborts at once (`PackageSelectionError (paid)`)
+- if the publish button never appears, the error lists the package page
+  structure (radio names/states, button labels) for diagnosis; that page holds
+  no personal data
+- Windows: test suite green, LF checkout via `.gitattributes`, agent-facing
+  relative paths always use "/"
+
 ## 0.5.17 - 2026-12-20
 
 - package page: the publish button reads "Weiter" until the page has
