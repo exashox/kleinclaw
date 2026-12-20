@@ -32,7 +32,13 @@
   for that: extending costs money.
 - `Publish warning: <title>: new ad is live, but old ad <id> was not deleted`
   means the publish worked and only the cleanup failed. Do not publish again.
-  Tell the user which old ID is still online and ask them to delete it on
-  kleinanzeigen.de until the plugin can delete it.
+  Delete the old listing yourself: `kleinanzeigen_delete` with
+  `onlineAdIds: ["<old id>"]` (after the user confirms). Then tell the user.
+- `onlineAdIds` is for listings that exist only online: the old copy after a
+  republish, or duplicates. Find them with `kleinanzeigen_download`
+  `selector: "new"` (online ads missing locally) or by asking the user. The
+  tool refuses IDs that a local ad still tracks, so the current listing (the
+  `id` in its ad.yaml) can never be deleted this way. Never use `adIds` for
+  duplicates: that path deletes the tracked listing.
 - The free Basis package is chosen automatically on the package page. Never ask
   the user which package to use.

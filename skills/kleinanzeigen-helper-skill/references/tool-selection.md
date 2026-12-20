@@ -74,7 +74,8 @@
   Prefer this when the user wants to check an ad before it goes live.
 - `kleinanzeigen_update`: update changed, all, or explicitly selected live ads.
 - `kleinanzeigen_delete`: delete only explicitly selected live ads (`adIds` or
-  `internalIds`). Deleted listings may not be reversible from the plugin.
+  `internalIds`), or online-only listings such as old copies and duplicates
+  (`onlineAdIds`). Deleted listings may not be reversible from the plugin.
 - `kleinanzeigen_download`: download new, all, or explicitly selected live ads
   into the local workspace.
 - `kleinanzeigen_extend`: extend all eligible live ads or explicitly selected

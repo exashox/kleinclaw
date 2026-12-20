@@ -169,6 +169,11 @@ export function buildKleinanzeigenApprovalDescription({ toolName, params = {}, c
   if (Array.isArray(params.adIds) && params.adIds.length > 0) {
     lines.push(`Ad IDs (${params.adIds.length}): ${truncateText(params.adIds.join(", "), 44)}`);
   }
+  if (Array.isArray(params.onlineAdIds) && params.onlineAdIds.length > 0) {
+    lines.push(
+      `Online-only ad IDs (${params.onlineAdIds.length}): ${truncateText(params.onlineAdIds.join(", "), 44)}`,
+    );
+  }
   if (operation !== "draft_ad" && typeof params.title === "string") {
     lines.push(`New title: ${truncateText(params.title, 60)}`);
   }
@@ -1475,9 +1480,20 @@ export function createKleinanzeigenTools(config = {}) {
       label: "Kleinanzeigen Delete",
       description:
         "Delete explicitly selected Kleinanzeigen ads (adIds or internalIds) via miniclaw " +
-        "after confirmation.",
+        "after confirmation. For listings that exist only online (an old copy after " +
+        "republishing, duplicates) pass onlineAdIds instead; IDs a local ad still tracks " +
+        "are refused there.",
       operation: "delete",
-      parameters: adOperationSchema({}, ["confirm"]),
+      parameters: adOperationSchema({
+        onlineAdIds: {
+          type: "array",
+          items: { type: "string", pattern: "^[0-9]+$" },
+          minItems: 1,
+          maxItems: 20,
+          description:
+            "Kleinanzeigen IDs of online-only listings to delete. Not combinable with adIds.",
+        },
+      }, ["confirm"]),
     }),
     configuredOperationTool(config, {
       name: "kleinanzeigen_download",

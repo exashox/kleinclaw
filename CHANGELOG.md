@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.21 - 2026-12-20
+
+- `kleinanzeigen_delete` takes `onlineAdIds` for listings that exist only
+  online (the old copy after a republish, duplicates). miniclaw
+  (`delete --online-ads=…`) deletes only IDs that are published on the
+  account; the plugin refuses IDs that a local ad file still tracks, so the
+  current listing cannot be deleted this way. Local ad files stay untouched
+- helper skill: after a "new ad is live, but old ad … was not deleted" warning,
+  delete the old listing with `onlineAdIds` instead of asking the user to do
+  it by hand
+
 ## 0.5.20 - 2026-12-20
 
 - publish never republishes an ad that is already live. Waiting for the

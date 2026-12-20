@@ -287,8 +287,12 @@ export function buildKleinanzeigenArgs(operation, params = {}, config = {}) {
   if (adIds && (params.selector !== undefined || params.selectors !== undefined)) {
     throw new Error("adIds cannot be combined with selectors");
   }
-  if (spec.requiresIds && !adIds) {
-    throw new Error("adIds are required for delete");
+  const onlineAdIds = operation === "delete" ? normalizeAdIds(params.onlineAdIds) : undefined;
+  if (onlineAdIds && adIds) {
+    throw new Error("onlineAdIds cannot be combined with adIds");
+  }
+  if (spec.requiresIds && !adIds && !onlineAdIds) {
+    throw new Error("adIds or onlineAdIds are required for delete");
   }
 
   const selectorByOperation = {
@@ -305,6 +309,7 @@ export function buildKleinanzeigenArgs(operation, params = {}, config = {}) {
 
   const ads =
     adIds?.join(",") ??
+    onlineAdIds?.join(",") ??
     (allowedSelectors
       ? (operation === "publish" && params.selectors !== undefined
           ? normalizeSelectorList(params.selectors, allowedSelectors)?.join(",")
@@ -315,6 +320,9 @@ export function buildKleinanzeigenArgs(operation, params = {}, config = {}) {
     args.push(`--ads=${ads}`);
   }
 
+  if (onlineAdIds) {
+    args.push(`--online-ads=${onlineAdIds.join(",")}`);
+  }
   if (operation === "publish" && params.keepOld === true) {
     args.push("--keep-old");
   }
@@ -1878,6 +1886,39 @@ async function collectAdIdScopeCandidatePaths(config = {}) {
   }
 
   return [...candidates].sort();
+}
+
+// onlineAdIds are for listings without a local ad file (old copies, duplicates).
+// An ID that a local ad file still tracks must go through adIds instead, so the
+// current listing can never be deleted by this path.
+async function assertOnlineAdIdsNotTracked(params = {}, config = {}) {
+  const onlineAdIds = normalizeAdIds(params.onlineAdIds);
+  if (!onlineAdIds) {
+    return;
+  }
+  const requested = new Set(onlineAdIds);
+  const tracked = [];
+  for (const adConfigPath of await collectAdIdScopeCandidatePaths(config)) {
+    let text;
+    try {
+      text = await fs.readFile(adConfigPath, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        continue;
+      }
+      throw error;
+    }
+    const id = parseAdOperationState(text, adConfigPath).id;
+    if (id !== null && id !== undefined && requested.has(String(id))) {
+      tracked.push(String(id));
+    }
+  }
+  if (tracked.length) {
+    throw new Error(
+      `onlineAdIds ${[...new Set(tracked)].join(", ")} belong to local ads; ` +
+        "use adIds to delete a tracked listing",
+    );
+  }
 }
 
 async function resolveAdIdScopedAdConfigPaths(operation, params = {}, config = {}) {
@@ -5846,6 +5887,9 @@ export async function runKleinanzeigenOperation(operation, requestParams = {}, c
   await assertConfiguredFiles(baseCliConfig);
   requireConfirmed(operation, requestParams);
   const params = await withKleinanzeigenIdsFromInternalIds(operation, requestParams, config);
+  if (operation === "delete") {
+    await assertOnlineAdIdsNotTracked(params, { ...config, configPath: baseCliConfig.configPath });
+  }
   const requestedScopedAdConfigPaths = await resolveScopedAdConfigPaths(params, config);
   const adIdScopedAdConfigPaths = requestedScopedAdConfigPaths.length
     ? []

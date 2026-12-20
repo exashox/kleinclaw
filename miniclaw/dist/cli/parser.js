@@ -81,6 +81,16 @@ export function parseArgs(argv) {
             parsed.allowLiveBrowser = true;
             continue;
         }
+        if (arg.startsWith("--online-ads")) {
+            const option = readOptionValue(argv, index, "--online-ads");
+            const ids = option.value.split(",").map((part) => part.trim()).filter(Boolean);
+            if (!ids.length || ids.some((id) => !/^\d{5,}$/.test(id))) {
+                throw new Error("--online-ads expects comma-separated numeric ad IDs");
+            }
+            parsed.onlineAdIds = ids.map((id) => Number.parseInt(id, 10));
+            index = option.nextIndex;
+            continue;
+        }
         if (arg.startsWith("--ads")) {
             const option = readOptionValue(argv, index, "--ads");
             parsed.adsSelector = option.value.trim().toLowerCase();

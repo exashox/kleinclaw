@@ -45,6 +45,8 @@ export interface ParsedArgs {
   logfileArg: string | null;
   workspaceMode: "portable" | "xdg" | null;
   keepOldAds: boolean;
+  /** delete only: online ad IDs that have no local ad file (e.g. duplicates). */
+  onlineAdIds?: number[];
   fillOnly: boolean;
   allowLiveBrowser: boolean;
   verbose: boolean;
