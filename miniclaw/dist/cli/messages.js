@@ -55,6 +55,25 @@ export function sideEffectDoneMessage(command, succeeded, failed) {
     }
     return `DONE: Processed ${pluralizedAds(succeeded)}`;
 }
+/**
+ * One line per retried or failed attempt, so callers see why an ad failed
+ * instead of only the failure count in the DONE block.
+ */
+export function attemptFailureLines(events) {
+    const lines = [];
+    for (const event of events) {
+        if (event.status !== "retry" && event.status !== "failed") {
+            continue;
+        }
+        const label = event.status === "failed" ? "failed" : "retrying";
+        const attempt = event.attempt !== undefined ? ` (attempt ${event.attempt})` : "";
+        const reason = [event.errorName, event.errorMessage]
+            .filter((part) => typeof part === "string" && part.trim())
+            .join(": ") || "unknown error";
+        lines.push(`Publish ${label}${attempt}: ${event.title}: ${reason}`);
+    }
+    return lines;
+}
 export function deleteDoneMessage(deleted, processed) {
     return `DONE: Deleted ${deleted} of ${pluralizedAds(processed)}`;
 }

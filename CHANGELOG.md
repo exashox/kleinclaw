@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.15 - 2026-12-20
+
+- publish and update without explicit scope (selectors `due`, `new`,
+  `changed`, `all`) pass every `ad.yaml` under `adRoots` plus whatever the
+  `ad_files` patterns of `config.yaml` match. Before, ads named `ad.yaml` were
+  invisible to these runs when `config.yaml` only had the default `ad_*`
+  pattern, so the scheduled `due` run always reported nothing due
+- miniclaw prints one line per retried or failed publish/update attempt with
+  the error, so a failed ad no longer ends with only "1 failed after retries"
+- `kleinanzeigen_list_ads` reports `effectiveRepublicationInterval` (own value
+  or `ad_defaults`), `ageDays` and `dueForRepublication`
+- quick tools accept an optional `timeoutMs` instead of rejecting the call
+
 ## 0.5.14 - 2026-12-01
 
 - sync works in two stages. Stage 1 reads "Meine Anzeigen" (new read-only

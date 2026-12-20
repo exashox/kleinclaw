@@ -1175,6 +1175,85 @@ describe("scoped ad configs", () => {
     assert.equal(argv.includes(`--ad-file=${adPath}`), false);
   });
 
+  it("passes all local ad files to selector runs without explicit scope", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-unscoped-"));
+    const adRoot = path.join(tmp, "ads");
+    const adPaths = [];
+    for (const name of ["charger", "lamp"]) {
+      const adDir = path.join(adRoot, name);
+      await fs.mkdir(adDir, { recursive: true });
+      const adPath = path.join(adDir, "ad.yaml");
+      await fs.writeFile(adPath, `active: true\ntitle: ${name}\n`, "utf8");
+      adPaths.push(adPath);
+    }
+    const legacyPath = path.join(tmp, "legacy", "ad_old.yaml");
+    await fs.mkdir(path.dirname(legacyPath), { recursive: true });
+    await fs.writeFile(legacyPath, "active: true\ntitle: legacy\n", "utf8");
+    const configPath = path.join(tmp, "config.yaml");
+    await fs.writeFile(
+      configPath,
+      'ad_files:\n  - "./**/ad_*.{json,yml,yaml}"\ncategories: {}\n',
+      "utf8",
+    );
+    const marker = path.join(tmp, "argv.json");
+    const mockCli = await writeExecutableMockScript(
+      path.join(tmp, "mock-cli.mjs"),
+      [
+        "#!/usr/bin/env node",
+        "import fs from 'node:fs';",
+        `fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)));`,
+        "console.log('DONE: (Re-)published 0 ads');",
+      ],
+    );
+
+    const result = await runKleinanzeigenOperation(
+      "publish",
+      { confirm: true },
+      withMockMiniclawScript(mockCli, { configPath, adRoots: [adRoot] }),
+    );
+    const argv = JSON.parse(await fs.readFile(marker, "utf8"));
+    const adFiles = argv.filter((arg) => arg.startsWith("--ad-file=")).map((arg) => arg.slice(10));
+    const expected = await Promise.all([...adPaths, legacyPath].map((entry) => fs.realpath(entry)));
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(adFiles.sort(), expected.sort());
+    assert.equal(argv.includes("--ads=due"), true);
+  });
+
+  it("reports the effective republication interval and due state in list_ads", async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-due-"));
+    const adRoot = path.join(tmp, "ads");
+    const configPath = path.join(tmp, "config.yaml");
+    await fs.writeFile(
+      configPath,
+      "ad_defaults:\n  active: true\n  republication_interval: 14\ncategories: {}\n",
+      "utf8",
+    );
+    const day = 24 * 60 * 60 * 1000;
+    const fixtures = {
+      old: `active: true\nid: 1\ntitle: old\nupdated_on: ${new Date(Date.now() - 20 * day).toISOString()}\n`,
+      fresh: `active: true\nid: 2\ntitle: fresh\nupdated_on: ${new Date(Date.now() - 3 * day).toISOString()}\n`,
+      custom: "active: true\nid: 3\ntitle: custom\nrepublication_interval: 30\n" +
+        `updated_on: ${new Date(Date.now() - 20 * day).toISOString()}\n`,
+      paused: `active: false\nid: 4\ntitle: paused\nupdated_on: ${new Date(Date.now() - 40 * day).toISOString()}\n`,
+    };
+    for (const [name, yaml] of Object.entries(fixtures)) {
+      await fs.mkdir(path.join(adRoot, name), { recursive: true });
+      await fs.writeFile(path.join(adRoot, name, "ad.yaml"), yaml, "utf8");
+    }
+
+    const result = await listKleinanzeigenAds({ configPath, adRoots: [adRoot] });
+    const byTitle = Object.fromEntries(result.ads.map((ad) => [ad.title, ad]));
+
+    assert.equal(byTitle.old.effectiveRepublicationInterval, 14);
+    assert.equal(byTitle.old.ageDays, 20);
+    assert.equal(byTitle.old.dueForRepublication, true);
+    assert.equal(byTitle.fresh.dueForRepublication, false);
+    assert.equal(byTitle.custom.effectiveRepublicationInterval, 30);
+    assert.equal(byTitle.custom.dueForRepublication, false);
+    assert.equal(byTitle.paused.dueForRepublication, false);
+  });
+
   it("does not create scoped temp configs on success or failure", async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-temp-config-"));
     const { adDir, adPath, adRoot, configPath } = await writeScopedAdFixture(tmp);

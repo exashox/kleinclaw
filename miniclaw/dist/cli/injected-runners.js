@@ -6,7 +6,7 @@ import { isNumericIdSelector } from "../ad-selector.js";
 import { AdUpdateStrategy } from "../model/ad-model.js";
 import { runPublishAdsBatch, runUpdateAdsBatch, } from "../publish-orchestration.js";
 import { ensureDirectory } from "../workspace.js";
-import { deleteDoneMessage, downloadDoneMessage, extendDoneMessage, noAdsMessage, printDoneBlock, sideEffectDoneMessage, } from "./messages.js";
+import { attemptFailureLines, deleteDoneMessage, downloadDoneMessage, extendDoneMessage, noAdsMessage, printDoneBlock, sideEffectDoneMessage, } from "./messages.js";
 import { loadDownloadCommand, loadSideEffectAds, } from "./loaders.js";
 async function loadInjectedSideEffectContext(parsed, sideEffects, loaded) {
     const { ads, config } = loaded ?? await loadSideEffectAds(parsed);
@@ -84,6 +84,9 @@ export async function runInjectedPublishUpdateCommand(parsed, sideEffects, loade
             ...commonOptions,
             publishAd: sideEffects.updateAd,
         });
+    for (const line of attemptFailureLines(result.events)) {
+        console.error(line);
+    }
     printDoneBlock(sideEffectDoneMessage(parsed.command, result.succeeded, result.failed));
     return 0;
 }

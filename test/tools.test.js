@@ -216,7 +216,8 @@ describe("kleinanzeigen plugin tools", () => {
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_draft_ad"), true);
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_set_ad_active"), true);
     assert.equal(tools.length, 28);
-    // Long browser runs accept timeoutMs so agent harnesses do not stop them after 90 s.
+    // Long browser runs ask for timeoutMs so agent harnesses do not stop them after 90 s;
+    // quick tools accept it too, so a habitual timeoutMs does not fail the call.
     for (const tool of tools) {
       const hasTimeout = Object.hasOwn(tool.parameters.properties ?? {}, "timeoutMs");
       const longRunning = [
@@ -233,10 +234,12 @@ describe("kleinanzeigen plugin tools", () => {
         "kleinanzeigen_send_message",
         "kleinanzeigen_browser_check",
       ].includes(tool.name);
-      assert.equal(hasTimeout, longRunning, `${tool.name} timeoutMs`);
+      assert.equal(hasTimeout, true, `${tool.name} timeoutMs`);
+      assert.equal(tool.parameters.properties.timeoutMs.maximum, 600000);
       if (longRunning) {
-        assert.equal(tool.parameters.properties.timeoutMs.maximum, 600000);
         assert.match(tool.description, /Pass timeoutMs: 600000\./);
+      } else {
+        assert.doesNotMatch(tool.description, /Pass timeoutMs/);
       }
     }
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_find_ad"), false);

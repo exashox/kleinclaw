@@ -12,6 +12,7 @@ import {
 } from "../publish-orchestration.js";
 import { ensureDirectory, type Workspace } from "../workspace.js";
 import {
+  attemptFailureLines,
   deleteDoneMessage,
   downloadDoneMessage,
   extendDoneMessage,
@@ -144,6 +145,9 @@ export async function runInjectedPublishUpdateCommand(
       publishAd: sideEffects.updateAd!,
     });
 
+  for (const line of attemptFailureLines(result.events)) {
+    console.error(line);
+  }
   printDoneBlock(
     sideEffectDoneMessage(parsed.command, result.succeeded, result.failed),
   );

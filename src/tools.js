@@ -1364,10 +1364,26 @@ const harnessTimeoutSchema = {
     "take minutes, and some agent harnesses stop tool calls after 90 s otherwise.",
 };
 
+// Agents tend to send timeoutMs to every kleinanzeigen tool once they learned it,
+// so the quick tools accept it too instead of failing the call.
+const optionalTimeoutSchema = {
+  ...harnessTimeoutSchema,
+  description: "Optional time budget for this tool call in ms. Not needed for this tool.",
+};
+
 function withHarnessTimeouts(tools) {
   return tools.map((tool) => {
     if (!LONG_RUNNING_TOOL_NAMES.has(tool.name)) {
-      return tool;
+      if (tool.parameters?.type !== "object" || tool.parameters.properties?.timeoutMs) {
+        return tool;
+      }
+      return {
+        ...tool,
+        parameters: {
+          ...tool.parameters,
+          properties: { ...tool.parameters.properties, timeoutMs: optionalTimeoutSchema },
+        },
+      };
     }
     return {
       ...tool,

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { glob } from "glob";
 
 export const OPERATIONS = Object.freeze({
   verify: { command: "verify", sideEffect: false },
@@ -16,6 +17,8 @@ export const OPERATIONS = Object.freeze({
 });
 
 const LOCAL_AD_ID_SCOPE_OPERATIONS = new Set(["publish", "update", "delete", "extend"]);
+// Selector runs (due/new/changed/all) that pick ads from the local files.
+const UNSCOPED_LOCAL_AD_OPERATIONS = new Set(["publish", "update"]);
 const ALLOWED_ENV_KEYS = new Set([
   "DBUS_SESSION_BUS_ADDRESS",
   "DISPLAY",
@@ -1772,10 +1775,10 @@ async function findAdFiles(root, { maxDepth = 4, maxFiles = 200 } = {}) {
   return found;
 }
 
-async function readConfiguredAdFiles(configPath) {
+async function readConfiguredAdFileEntries(configPath) {
   const resolvedConfigPath = normalizeOptionalString(configPath);
   if (!resolvedConfigPath) {
-    return [];
+    return { configDir: null, entries: [] };
   }
 
   const configDir = path.dirname(resolvedConfigPath);
@@ -1783,10 +1786,10 @@ async function readConfiguredAdFiles(configPath) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const start = lines.findIndex((line) => /^ad_files\s*:/.test(line));
   if (start === -1) {
-    return [];
+    return { configDir, entries: [] };
   }
 
-  const adFiles = [];
+  const entries = [];
   for (let index = start + 1; index < lines.length; index += 1) {
     const line = lines[index];
     if (/^\S/.test(line) && !line.startsWith("#")) {
@@ -1797,13 +1800,46 @@ async function readConfiguredAdFiles(configPath) {
       continue;
     }
     const value = stripYamlScalar(match[1]);
-    if (!value || /[*?[{]/.test(value)) {
-      continue;
+    if (value) {
+      entries.push(value);
     }
-    adFiles.push(path.isAbsolute(value) ? value : path.resolve(configDir, value));
+  }
+  return { configDir, entries };
+}
+
+async function readConfiguredAdFiles(configPath) {
+  const { configDir, entries } = await readConfiguredAdFileEntries(configPath);
+  const adFiles = entries
+    .filter((value) => !/[*?[{]/.test(value))
+    .map((value) => (path.isAbsolute(value) ? value : path.resolve(configDir, value)));
+  return [...new Set(adFiles)];
+}
+
+/**
+ * All local ad files for a selector run without explicit scope: ad.yaml files
+ * under adRoots plus whatever the ad_files patterns of config.yaml match. Without
+ * this, ads named ad.yaml are invisible to miniclaw when the config only has the
+ * default "ad_*" pattern, so "due" never finds anything.
+ */
+async function collectUnscopedAdConfigPaths(config = {}) {
+  if (!normalizeStringArray(config.adRoots, "adRoots", { maxItems: 50 }).length) {
+    return [];
   }
 
-  return [...new Set(adFiles)];
+  const candidates = new Set(await collectAdIdScopeCandidatePaths(config));
+  const { configDir, entries } = await readConfiguredAdFileEntries(config.configPath);
+  for (const pattern of entries.filter((value) => /[*?[{]/.test(value))) {
+    const matches = await glob(pattern.replace(/\\/g, "/"), {
+      cwd: configDir,
+      absolute: true,
+      nodir: true,
+      ignore: ["**/node_modules/**", `**/${KLEINCLAW_DIR}/**`],
+    });
+    for (const match of matches) {
+      candidates.add(await realPath(match));
+    }
+  }
+  return [...candidates].sort();
 }
 
 async function collectAdIdScopeCandidatePaths(config = {}) {
@@ -1943,6 +1979,57 @@ async function findTitleLengthCandidates(config = {}, { limit = 65, maxResults =
   return candidates;
 }
 
+// miniclaw's default when ad_defaults has no republication_interval.
+const MINICLAW_DEFAULT_REPUBLICATION_INTERVAL = 7;
+
+async function readDefaultRepublicationInterval(configPath) {
+  const resolvedConfigPath = normalizeOptionalString(configPath);
+  if (!resolvedConfigPath) {
+    return MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+  }
+  let text;
+  try {
+    text = await fs.readFile(resolvedConfigPath, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+    }
+    throw error;
+  }
+  let inDefaults = false;
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    if (/^\S/.test(line) && !line.startsWith("#")) {
+      inDefaults = /^ad_defaults\s*:/.test(line);
+      continue;
+    }
+    const match = inDefaults && /^\s+republication_interval\s*:\s*(.+)$/.exec(line);
+    if (match) {
+      const value = Number(stripYamlScalar(match[1]));
+      return Number.isInteger(value) && value > 0 ? value : MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+    }
+  }
+  return MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+}
+
+/**
+ * Same rule as miniclaw's "due" selector: whole days since updated_on (or
+ * created_on) greater than the interval; never published ads count as due.
+ */
+function republicationStatus(summary, defaultInterval, now = new Date()) {
+  const interval = Number.isInteger(summary.republicationInterval) && summary.republicationInterval > 0
+    ? summary.republicationInterval
+    : defaultInterval;
+  const reference = Date.parse(summary.updatedOn ?? summary.createdOn ?? "");
+  const ageDays = Number.isNaN(reference)
+    ? null
+    : Math.floor((now.valueOf() - reference) / (24 * 60 * 60 * 1000));
+  return {
+    effectiveRepublicationInterval: interval,
+    ageDays,
+    dueForRepublication: summary.active !== false && !summary.sold && (ageDays === null || ageDays > interval),
+  };
+}
+
 export async function listKleinanzeigenAds(config = {}, params = {}) {
   const roots = normalizeStringArray(config.adRoots, "adRoots", { maxItems: 50 });
   if (!roots.length) {
@@ -1952,6 +2039,8 @@ export async function listKleinanzeigenAds(config = {}, params = {}) {
   const internalIdQuery = query?.startsWith("#") ? parseInternalIdValue(query.slice(1)) : null;
   const maxResults = normalizePositiveInteger(params.maxResults, 50, 1, 200);
   const resolvedRoots = await Promise.all(roots.map((root) => realPath(root)));
+  const defaultInterval = await readDefaultRepublicationInterval(config.configPath);
+  const now = new Date();
   const ads = [];
   const listResult = async () => ({
     ok: true,
@@ -1987,6 +2076,7 @@ export async function listKleinanzeigenAds(config = {}, params = {}) {
         adPath: displayPathForAd(adConfigPath, root),
         relativeDirectory: relDir,
         ...summary,
+        ...republicationStatus(summary, defaultInterval, now),
         ...(negotiation ? { negotiation } : {}),
       });
       if (ads.length >= maxResults) {
@@ -5772,16 +5862,25 @@ export async function runKleinanzeigenOperation(operation, requestParams = {}, c
       });
     }
   }
+  const unscopedAdConfigPaths =
+    scopedAdConfigPaths.length === 0
+      && UNSCOPED_LOCAL_AD_OPERATIONS.has(operation)
+      && !normalizeAdIds(params.adIds)
+      ? await collectUnscopedAdConfigPaths({ ...config, configPath: baseCliConfig.configPath })
+      : [];
+  const adFileOverrides = scopedAdConfigPaths.length > 0
+    ? scopedAdConfigPaths
+    : unscopedAdConfigPaths;
   const snapshotPaths =
-    scopedAdConfigPaths.length > 0
-      ? scopedAdConfigPaths
+    adFileOverrides.length > 0
+      ? adFileOverrides
       : await readConfiguredAdFiles(baseCliConfig.configPath);
   const imageChanges = ["publish", "update"].includes(operation) && params.fillOnly !== true
     ? await refreshImageFingerprints(snapshotPaths, config)
     : [];
   const beforeSnapshots = await readAdOperationSnapshots(snapshotPaths, config);
-  const cliConfig = scopedAdConfigPaths.length > 0
-    ? { ...baseCliConfig, adFileOverrides: scopedAdConfigPaths }
+  const cliConfig = adFileOverrides.length > 0
+    ? { ...baseCliConfig, adFileOverrides }
     : baseCliConfig;
   await assertConfiguredFiles(cliConfig);
   let args;
