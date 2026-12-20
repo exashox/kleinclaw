@@ -15,6 +15,13 @@
   the user to look at "Meine Anzeigen", or run `kleinanzeigen_download` with
   `selector: "new"` to find online ads missing locally, then record the ID with
   `kleinanzeigen_set_ad_fields` `publishedAdId`.
+- `PublishSubmissionUncertainError` after `kleinanzeigen_update`: the edit may
+  or may not be saved. An update keeps the Kleinanzeigen ID, so running the
+  same scoped update once more is safe and creates no duplicate. Do that
+  before asking the user to check by hand.
+- `TimeoutError: Page navigation did not commit`: the browser tab hung.
+  KleinClaw closes hung tabs at the start of the next run, so retry the same
+  call once. Only if it fails again, tell the user and quote the error.
 - Always pass `timeoutMs: 600000` to tools whose description asks for it
   (publish, update, delete, download, extend, verify, sync, sync_check, market
   search, messages, browser check). Without it some agent harnesses stop the

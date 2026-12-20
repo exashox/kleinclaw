@@ -988,8 +988,46 @@ async function initializedPagesFromTargets(
   const targets = (await listTargets(endpoint, timeoutMs))
     .filter((target) => target.type === "page" && target.webSocketDebuggerUrl);
   const pages = targets.map((target) => new CdpPage(endpoint, target, timeoutMs));
-  await Promise.all(pages.map((page) => page.init()));
-  return pages;
+  return await responsivePages(pages, timeoutMs);
+}
+
+type ProbedPage = Pick<CdpPage, "init" | "close" | "target"> & {
+  client: Pick<CdpClient, "send">;
+};
+
+export async function responsivePages<T extends ProbedPage>(
+  pages: T[],
+  timeoutMs: number,
+): Promise<T[]> {
+  const usable = await Promise.all(pages.map(async (page) => {
+    try {
+      await page.init();
+      await page.client.send(
+        "Runtime.evaluate",
+        { expression: "1", returnByValue: true },
+        { timeoutMs: Math.min(timeoutMs, RESPONSIVE_PROBE_TIMEOUT_MS) },
+      );
+      return true;
+    } catch {
+      // A hung tab (renderer stuck after an earlier run) blocks every later
+      // navigation. Close it; the session opens a fresh tab instead.
+      console.error(`Closed an unresponsive browser tab: ${redactedTargetUrl(page.target.url)}`);
+      await page.close();
+      return false;
+    }
+  }));
+  return pages.filter((_, index) => usable[index]);
+}
+
+const RESPONSIVE_PROBE_TIMEOUT_MS = 8000;
+
+function redactedTargetUrl(url: string | undefined): string {
+  try {
+    const parsed = new URL(url ?? "");
+    return `${parsed.host}${parsed.pathname}`;
+  } catch {
+    return "about:blank";
+  }
 }
 
 export class CdpContext {

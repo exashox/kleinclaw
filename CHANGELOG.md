@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.25 - 2026-12-20
+
+- the browser session closes tabs that do not answer within 8 seconds (a hung
+  renderer after an earlier run) and opens a fresh tab. Before, every later
+  run failed with "Page navigation did not commit"
+- helper skill: retry an uncertain update and a hung-tab error once on its own
+
 ## 0.5.24 - 2026-12-20
 
 - helper skill: find old copies and duplicates of an ad from `previous_ids` and
