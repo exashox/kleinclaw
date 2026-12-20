@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.17 - 2026-12-20
+
+- package page: the publish button reads "Weiter" until the page has
+  registered the Basis package, and only then "Anzeige aufgeben". miniclaw now
+  clicks Basis via radio, label and card in turn and waits for "Anzeige
+  aufgeben" after each try. It never clicks "Weiter"; if the button does not
+  appear, the attempt aborts with `PackageSelectionError`
+- a missing package page after "Nächster Schritt" is now a clear
+  `PackageSelectionError` instead of "submission may have succeeded"
+
 ## 0.5.16 - 2026-12-20
 
 - publishing follows the new Kleinanzeigen two-step flow: "Nächster Schritt",

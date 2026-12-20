@@ -30,10 +30,16 @@ export const SUBMIT_BUTTON_XPATH = "//button[contains(., 'Anzeige aufgeben') or 
 // New two-step flow: the form ends with "Naechster Schritt", then a package page.
 export const NEXT_STEP_BUTTON_XPATH = "//button[contains(., 'Nächster Schritt')]";
 export const PACKAGE_PAGE_XPATH = "//*[contains(text(), 'Basis Paket') or contains(text(), 'Wähle nun dein Paket')]";
-export const PACKAGE_PUBLISH_BUTTON_XPATH = "//button[contains(translate(., 'VERÖFFENTLICHEN', 'veröffentlichen'), 'veröffentlichen') " +
-    "or contains(., 'Anzeige aufgeben')]";
+// Before a package is chosen this button reads "Weiter"; it only turns into
+// "Anzeige aufgeben" once Basis is selected. Never click "Weiter" here.
+export const PACKAGE_PUBLISH_BUTTON_XPATH = "//*[self::button or @role='button']" +
+    "[contains(normalize-space(.), 'Anzeige aufgeben')]";
+export const BASIC_PACKAGE_CLICK_ATTEMPTS = 3;
 // Selects the free "Basis" package and reports what is checked afterwards.
-export const SELECT_BASIC_PACKAGE_JS = `(() => {
+// Variant 0 clicks the radio, 1 its label, 2 the whole Basis card, so the
+// page registers the choice even when the radio already looks checked.
+export const selectBasicPackageJs = (variant) => `(() => {
+  const variant = ${Number(variant)};
   const radios = [...document.querySelectorAll("input[type='radio'], [role='radio']")];
   const labelOf = (radio) => {
     const parts = [];
@@ -52,7 +58,26 @@ export const SELECT_BASIC_PACKAGE_JS = `(() => {
   const packages = radios.filter((radio) => /Paket/i.test(labelOf(radio)));
   const basic = packages.find((radio) => /Basis/i.test(labelOf(radio)));
   if (!basic) return "missing";
-  if (!isChecked(basic)) basic.click();
+  const fire = (el) => {
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup"]) {
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: window }));
+    }
+    el.click();
+  };
+  const cardOf = (radio) => {
+    let node = radio;
+    while (node.parentElement && !/Plus Paket|Premium Paket/.test(node.parentElement.textContent || "")) {
+      node = node.parentElement;
+    }
+    return node;
+  };
+  if (variant === 0) {
+    if (!isChecked(basic)) basic.click();
+  } else if (variant === 1) {
+    fire((basic.labels && basic.labels[0]) || basic.closest("label") || basic);
+  } else {
+    fire(cardOf(basic));
+  }
   const groupOf = (radio) => radio.getAttribute("name") || radio.closest("[role='radiogroup']");
   const paid = radios.filter((radio) =>
     radio !== basic && isChecked(radio) && groupOf(basic) && groupOf(radio) === groupOf(basic));

@@ -14,7 +14,8 @@ import {
   PACKAGE_PAGE_XPATH,
   PACKAGE_PUBLISH_BUTTON_XPATH,
   PAYMENT_FORM_ID,
-  SELECT_BASIC_PACKAGE_JS,
+  BASIC_PACKAGE_CLICK_ATTEMPTS,
+  selectBasicPackageJs,
   SUBMIT_BUTTON_XPATH,
   TRACKING_SCRIPT_TEXT_JS,
   VISIBILITY_UPSELL_SKIP_BUTTON_XPATH,
@@ -220,9 +221,13 @@ async function clickSubmitButton(
     "webClick" | "webExecute" | "webProbe" | "webSleep"
   >,
   {
-    packageSelectionTimeout = 15,
+    packageSelectionTimeout = 30,
+    publishButtonTimeout = 4,
     quickDomTimeout,
-  }: Pick<SubmitAdOptions, "packageSelectionTimeout" | "quickDomTimeout"> = {},
+  }: Pick<
+    SubmitAdOptions,
+    "packageSelectionTimeout" | "publishButtonTimeout" | "quickDomTimeout"
+  > = {},
 ): Promise<void> {
   const nextStepButton = await controller.webProbe(
     By.XPATH,
@@ -241,16 +246,30 @@ async function clickSubmitButton(
     { timeout: packageSelectionTimeout },
   );
   if (packagePage === null) {
-    // No package page shown: the next step may already have submitted.
-    return;
+    // "Naechster Schritt" never publishes, so nothing went out yet.
+    throw new PackageSelectionError("package page not shown");
   }
 
-  const state = String(await controller.webExecute(SELECT_BASIC_PACKAGE_JS) ?? "");
-  if (state !== "basic") {
-    throw new PackageSelectionError(state || "unknown");
+  // The publish button only appears once the page has registered Basis.
+  for (let variant = 0; variant < BASIC_PACKAGE_CLICK_ATTEMPTS; variant += 1) {
+    const state = String(
+      await controller.webExecute(selectBasicPackageJs(variant)) ?? "",
+    );
+    if (state !== "basic") {
+      throw new PackageSelectionError(state || "unknown");
+    }
+    const publishButton = await controller.webProbe(
+      By.XPATH,
+      PACKAGE_PUBLISH_BUTTON_XPATH,
+      { timeout: publishButtonTimeout },
+    );
+    if (publishButton !== null) {
+      await controller.webSleep(300, 600);
+      await clickElement(publishButton, "Unable to click publish button");
+      return;
+    }
   }
-  await controller.webSleep(300, 600);
-  await controller.webClick(By.XPATH, PACKAGE_PUBLISH_BUTTON_XPATH);
+  throw new PackageSelectionError("publish button did not appear");
 }
 
 export async function submitAdForm(
