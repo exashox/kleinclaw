@@ -47,5 +47,10 @@
   next to config.yaml (one JSON line per event: published, updated, deleted,
   delete-not-found, delete-failed, with old and new ID). The ad.yaml keeps
   earlier IDs in `previous_ids`. Use both to find old copies and duplicates.
+- To find the leftovers of one ad yourself, never ask the user for IDs first:
+  collect `previous_ids` from its ad.yaml plus every `id` and `previousId` in
+  the log whose `adFile` is this ad. Every one of them except the current `id`
+  is an old copy or a duplicate. Before deleting, check that it is still
+  online (the tool skips IDs that are not on the account).
 - The free Basis package is chosen automatically on the package page. Never ask
   the user which package to use.

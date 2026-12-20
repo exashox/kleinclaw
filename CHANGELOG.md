@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.24 - 2026-12-20
+
+- helper skill: find old copies and duplicates of an ad from `previous_ids` and
+  the ID log on your own instead of asking the user for the IDs
+
 ## 0.5.23 - 2026-12-20
 
 - new tool `kleinanzeigen_reference_images`: downloads the images of another
