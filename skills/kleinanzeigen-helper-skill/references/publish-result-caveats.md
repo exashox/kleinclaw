@@ -40,5 +40,9 @@
   tool refuses IDs that a local ad still tracks, so the current listing (the
   `id` in its ad.yaml) can never be deleted this way. Never use `adIds` for
   duplicates: that path deletes the tracked listing.
+- Every published and deleted ad ID is logged in `.kleinclaw/ad-id-log.jsonl`
+  next to config.yaml (one JSON line per event: published, updated, deleted,
+  delete-not-found, delete-failed, with old and new ID). The ad.yaml keeps
+  earlier IDs in `previous_ids`. Use both to find old copies and duplicates.
 - The free Basis package is chosen automatically on the package page. Never ask
   the user which package to use.

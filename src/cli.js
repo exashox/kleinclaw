@@ -3722,6 +3722,7 @@ const PRESERVED_DRAFT_KEYS = [
   IMAGES_FINGERPRINT_KEY,
   "online_hash",
   "last_synced_on",
+  "previous_ids",
 ];
 const SYNC_CORE_FIELDS = ["title", "description", "category", "price", "price_type"];
 const SYNC_OPTIONAL_FIELDS = [

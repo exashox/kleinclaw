@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.22 - 2026-12-20
+
+- every ad ID handed out or deleted is logged in
+  `.kleinclaw/ad-id-log.jsonl` next to config.yaml (JSONL: `at`, `event`
+  published/updated/deleted/delete-not-found/delete-failed, `id`,
+  `previousId`, `title`, `adFile`, `error`). Writing the log never breaks a run
+- ad.yaml keeps earlier IDs of a listing in `previous_ids` after a republish;
+  the field does not change the content hash and survives draft updates
+
 ## 0.5.21 - 2026-12-20
 
 - `kleinanzeigen_delete` takes `onlineAdIds` for listings that exist only
