@@ -3,8 +3,22 @@ import assert from "node:assert/strict";
 
 import { submitAdForm } from "../miniclaw/dist/publish-form.js";
 import { By } from "../miniclaw/dist/web-primitives.js";
+import { VISIBILITY_UPSELL_SKIP_BUTTON_XPATH } from "../miniclaw/dist/publish-form/constants.js";
 
 describe("miniclaw submit flow", () => {
+  it("skips both known paid upsell dialogs for free", () => {
+    // Mirrors the XPath predicate, checked against the button texts seen live.
+    const matches = (text) => text.trim().startsWith("Ohne ") && text.includes(" weiter");
+    assert.equal(
+      VISIBILITY_UPSELL_SKIP_BUTTON_XPATH,
+      '//button[starts-with(normalize-space(.), "Ohne ") and contains(., " weiter")]',
+    );
+    assert.equal(matches("Ohne Hochschieben weiter"), true);
+    assert.equal(matches("Ohne Top-Anzeige weiter"), true);
+    assert.equal(matches("Top-Anzeige für 21,99 € kaufen"), false);
+    assert.equal(matches("Schließen"), false);
+  });
+
   it("declines the paid visibility upsell before waiting for confirmation", async () => {
     const clicked = [];
     let currentUrl = "https://www.kleinanzeigen.de/p-anzeige-aufgeben-schritt2.html";
@@ -25,7 +39,7 @@ describe("miniclaw submit flow", () => {
       async webProbe(type, value) {
         if (
           type === By.XPATH &&
-          value === '//button[contains(., "Ohne Hochschieben weiter")]'
+          value === VISIBILITY_UPSELL_SKIP_BUTTON_XPATH
         ) {
           upsellProbeCount += 1;
           return {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.26 - 2026-12-20
+
+- update: after "Anzeige speichern" Kleinanzeigen now offers a paid
+  "Top-Anzeige" dialog. KleinClaw takes the free way out ("Ohne Top-Anzeige
+  weiter"; any "Ohne … weiter" button) instead of waiting until the update
+  is reported as uncertain
+
 ## 0.5.25 - 2026-12-20
 
 - the browser session closes tabs that do not answer within 8 seconds (a hung

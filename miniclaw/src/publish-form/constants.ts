@@ -124,8 +124,10 @@ export const selectBasicPackageJs = (mode: BasicPackageMode): string => `(() => 
 export const IMPRINT_GUIDANCE_SUBMIT_ID = "imprint-guidance-submit";
 export const NO_IMAGE_HINT_BUTTON_XPATH =
   '//button[contains(., "Ohne Bild veröffentlichen")]';
+// Free way out of paid upsell dialogs ("Ohne Hochschieben weiter" on publish,
+// "Ohne Top-Anzeige weiter" after saving an edit). Never matches a paid button.
 export const VISIBILITY_UPSELL_SKIP_BUTTON_XPATH =
-  '//button[contains(., "Ohne Hochschieben weiter")]';
+  '//button[starts-with(normalize-space(.), "Ohne ") and contains(., " weiter")]';
 export const PAYMENT_FORM_ID = "myftr-shppngcrt-frm";
 export const CONFIRMATION_URL_FRAGMENT =
   "p-anzeige-aufgeben-bestaetigung.html?adId=";
