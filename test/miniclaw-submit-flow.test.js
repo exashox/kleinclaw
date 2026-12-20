@@ -54,4 +54,74 @@ describe("miniclaw submit flow", () => {
       true,
     );
   });
+
+  function twoStepController({ packageState }) {
+    const clicked = [];
+    const executed = [];
+    let currentUrl = "https://www.kleinanzeigen.de/p-anzeige-aufgeben-schritt2.html";
+    const controller = {
+      clicked,
+      executed,
+      async webClick(type, value) {
+        clicked.push(value);
+        if (value.includes("veröffentlichen")) {
+          currentUrl =
+            "https://www.kleinanzeigen.de/" +
+            "p-anzeige-aufgeben-bestaetigung.html?adId=3431209999";
+        }
+      },
+      async webExecute(script) {
+        if (script === "window.location.href") {
+          return currentUrl;
+        }
+        if (script.includes("Basis")) {
+          executed.push("select-basic");
+          return packageState;
+        }
+        return "";
+      },
+      async webProbe(type, value) {
+        if (value.includes("Nächster Schritt")) {
+          return {
+            async click() {
+              clicked.push("next-step");
+            },
+          };
+        }
+        if (value.includes("Basis Paket")) {
+          return {};
+        }
+        return null;
+      },
+      async webSleep() {},
+    };
+    return controller;
+  }
+
+  it("picks the free Basis package in the two-step flow", async () => {
+    const controller = twoStepController({ packageState: "basic" });
+
+    const adId = await submitAdForm(controller, { images: ["image.jpg"] }, {
+      confirmationTimeout: 1,
+      quickDomTimeout: 0,
+    });
+
+    assert.equal(adId, 3431209999);
+    assert.deepEqual(controller.executed, ["select-basic"]);
+    assert.equal(controller.clicked[0], "next-step");
+    assert.match(controller.clicked[1], /veröffentlichen/);
+  });
+
+  it("never publishes when the Basis package is not safely selected", async () => {
+    const controller = twoStepController({ packageState: "unchecked" });
+
+    await assert.rejects(
+      submitAdForm(controller, { images: ["image.jpg"] }, {
+        confirmationTimeout: 1,
+        quickDomTimeout: 0,
+      }),
+      { name: "PackageSelectionError" },
+    );
+    assert.deepEqual(controller.clicked, ["next-step"]);
+  });
 });

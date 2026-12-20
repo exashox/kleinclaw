@@ -4,7 +4,7 @@
  * SPDX-ArtifactOfProjectHomePage: https://github.com/Second-Hand-Friends/kleinanzeigen-bot/
  */
 import { By, Is, TimeoutError } from "../web-primitives.js";
-import { CAPTCHA_IFRAME_SELECTOR, CONFIRMATION_URL_FRAGMENT, IMPRINT_GUIDANCE_SUBMIT_ID, NO_IMAGE_HINT_BUTTON_XPATH, PAYMENT_FORM_ID, SUBMIT_BUTTON_XPATH, TRACKING_SCRIPT_TEXT_JS, VISIBILITY_UPSELL_SKIP_BUTTON_XPATH, } from "./constants.js";
+import { CAPTCHA_IFRAME_SELECTOR, CONFIRMATION_URL_FRAGMENT, IMPRINT_GUIDANCE_SUBMIT_ID, NEXT_STEP_BUTTON_XPATH, NO_IMAGE_HINT_BUTTON_XPATH, PACKAGE_PAGE_XPATH, PACKAGE_PUBLISH_BUTTON_XPATH, PAYMENT_FORM_ID, SELECT_BASIC_PACKAGE_JS, SUBMIT_BUTTON_XPATH, TRACKING_SCRIPT_TEXT_JS, VISIBILITY_UPSELL_SKIP_BUTTON_XPATH, } from "./constants.js";
 import { CaptchaEncountered, PublishSubmissionUncertainError, } from "./errors.js";
 import { clickElement } from "./element-helpers.js";
 export async function checkAndWaitForCaptcha(controller, { autoRestart = false, captchaDetectionTimeout, isLoginPage = true, onManualCaptcha, restartDelaySeconds = null, scrollPageDown, } = {}) {
@@ -112,8 +112,35 @@ async function handlePostSubmitPrompts(controller, ad, { onPaymentForm, quickDom
         await onPaymentForm();
     }
 }
+export class PackageSelectionError extends Error {
+    constructor(state) {
+        super(`Free Basis package could not be selected safely (${state})`);
+        this.name = "PackageSelectionError";
+    }
+}
+// Two-step flow: "Naechster Schritt" leads to a package page. Only the free
+// Basis package is ever chosen; anything else aborts before publishing.
+async function clickSubmitButton(controller, { packageSelectionTimeout = 15, quickDomTimeout, } = {}) {
+    const nextStepButton = await controller.webProbe(By.XPATH, NEXT_STEP_BUTTON_XPATH, { timeout: quickDomTimeout });
+    if (nextStepButton === null) {
+        await controller.webClick(By.XPATH, SUBMIT_BUTTON_XPATH);
+        return;
+    }
+    await clickElement(nextStepButton, "Unable to continue to package selection");
+    const packagePage = await controller.webProbe(By.XPATH, PACKAGE_PAGE_XPATH, { timeout: packageSelectionTimeout });
+    if (packagePage === null) {
+        // No package page shown: the next step may already have submitted.
+        return;
+    }
+    const state = String(await controller.webExecute(SELECT_BASIC_PACKAGE_JS) ?? "");
+    if (state !== "basic") {
+        throw new PackageSelectionError(state || "unknown");
+    }
+    await controller.webSleep(300, 600);
+    await controller.webClick(By.XPATH, PACKAGE_PUBLISH_BUTTON_XPATH);
+}
 export async function submitAdForm(controller, ad, options = {}) {
-    await controller.webClick(By.XPATH, SUBMIT_BUTTON_XPATH);
+    await clickSubmitButton(controller, options);
     try {
         await handlePostSubmitPrompts(controller, ad, options);
         return await waitForConfirmationUrl(controller, options);

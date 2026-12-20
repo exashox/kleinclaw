@@ -68,6 +68,7 @@ export interface CaptchaOptions {
 export interface SubmitAdOptions {
     confirmationTimeout?: number;
     onPaymentForm?: () => Promise<void>;
+    packageSelectionTimeout?: number;
     quickDomTimeout?: number;
     recoverAdId?: () => Promise<number | null>;
     waitForConfirmation?: (condition: () => Promise<boolean>, options: {

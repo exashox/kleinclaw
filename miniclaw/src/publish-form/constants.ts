@@ -37,6 +37,40 @@ export const CAPTCHA_IFRAME_SELECTOR =
 export const SUBMIT_BUTTON_XPATH =
   "//button[contains(., 'Anzeige aufgeben') or " +
   "contains(., 'Änderungen speichern') or contains(., 'Anzeige speichern')]";
+// New two-step flow: the form ends with "Naechster Schritt", then a package page.
+export const NEXT_STEP_BUTTON_XPATH =
+  "//button[contains(., 'Nächster Schritt')]";
+export const PACKAGE_PAGE_XPATH =
+  "//*[contains(text(), 'Basis Paket') or contains(text(), 'Wähle nun dein Paket')]";
+export const PACKAGE_PUBLISH_BUTTON_XPATH =
+  "//button[contains(translate(., 'VERÖFFENTLICHEN', 'veröffentlichen'), 'veröffentlichen') " +
+  "or contains(., 'Anzeige aufgeben')]";
+// Selects the free "Basis" package and reports what is checked afterwards.
+export const SELECT_BASIC_PACKAGE_JS = `(() => {
+  const radios = [...document.querySelectorAll("input[type='radio'], [role='radio']")];
+  const labelOf = (radio) => {
+    const parts = [];
+    if (radio.labels) for (const label of radio.labels) parts.push(label.textContent || "");
+    const wrap = radio.closest("label");
+    if (wrap) parts.push(wrap.textContent || "");
+    parts.push(radio.getAttribute("aria-label") || "", radio.value || "");
+    let node = radio.parentElement;
+    for (let i = 0; i < 3 && node; i += 1, node = node.parentElement) {
+      if (/Paket/.test(node.textContent || "")) { parts.push(node.textContent || ""); break; }
+    }
+    return parts.join(" ");
+  };
+  const isChecked = (radio) =>
+    radio.checked === true || radio.getAttribute("aria-checked") === "true";
+  const packages = radios.filter((radio) => /Paket/i.test(labelOf(radio)));
+  const basic = packages.find((radio) => /Basis/i.test(labelOf(radio)));
+  if (!basic) return "missing";
+  if (!isChecked(basic)) basic.click();
+  const groupOf = (radio) => radio.getAttribute("name") || radio.closest("[role='radiogroup']");
+  const paid = radios.filter((radio) =>
+    radio !== basic && isChecked(radio) && groupOf(basic) && groupOf(radio) === groupOf(basic));
+  return isChecked(basic) && paid.length === 0 ? "basic" : "unchecked";
+})()`;
 export const IMPRINT_GUIDANCE_SUBMIT_ID = "imprint-guidance-submit";
 export const NO_IMAGE_HINT_BUTTON_XPATH =
   '//button[contains(., "Ohne Bild veröffentlichen")]';

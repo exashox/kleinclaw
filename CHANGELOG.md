@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.16 - 2026-12-20
+
+- publishing follows the new Kleinanzeigen two-step flow: "Nächster Schritt",
+  then the package page. miniclaw selects the free Basis package, checks that
+  no paid package is selected and only then clicks publish. If Basis cannot be
+  confirmed, the attempt aborts with `PackageSelectionError` and nothing is
+  published. Forms without the extra step keep the old submit button
+
 ## 0.5.15 - 2026-12-20
 
 - publish and update without explicit scope (selectors `due`, `new`,
