@@ -9,6 +9,7 @@ export declare enum Is {
 }
 export interface WebElement {
     click?(): Promise<void>;
+    mouseClick?(): Promise<void>;
     fill?(value: string): Promise<void>;
     press?(key: string): Promise<void>;
     pressSequentially?(value: string): Promise<void>;

@@ -94,6 +94,7 @@ export declare class CdpLocator implements WebLocator {
         timeout?: number;
     }): Promise<void>;
     click(): Promise<void>;
+    mouseClick(): Promise<void>;
     fill(value: string): Promise<void>;
     press(key: string): Promise<void>;
     pressSequentially(value: string): Promise<void>;
@@ -117,6 +118,10 @@ export declare class CdpLocator implements WebLocator {
     private resolveObjectId;
     private resolveElementHandle;
 }
+type ProbedPage = Pick<CdpPage, "init" | "close" | "target"> & {
+    client: Pick<CdpClient, "send">;
+};
+export declare function responsivePages<T extends ProbedPage>(pages: T[], timeoutMs: number): Promise<T[]>;
 export declare class CdpContext {
     private readonly endpoint;
     private readonly timeoutMs;

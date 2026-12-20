@@ -29,6 +29,7 @@ export type Command =
   | "market-search"
   | "messages"
   | "send-message"
+  | "own-ads"
   | "help"
   | "version";
 
@@ -44,6 +45,8 @@ export interface ParsedArgs {
   logfileArg: string | null;
   workspaceMode: "portable" | "xdg" | null;
   keepOldAds: boolean;
+  /** delete only: online ad IDs that have no local ad file (e.g. duplicates). */
+  onlineAdIds?: number[];
   fillOnly: boolean;
   allowLiveBrowser: boolean;
   verbose: boolean;
@@ -67,6 +70,8 @@ export interface ReadCommandOptions {
   text?: string;
   afterMessageId?: string;
   adId?: string;
+  /** send-message: the account owner's configured block (bank details), exempt from content checks. */
+  allowedText?: string;
   markRead?: boolean;
 }
 

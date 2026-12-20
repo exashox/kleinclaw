@@ -12,6 +12,7 @@ import {
 } from "../publish-orchestration.js";
 import { ensureDirectory, type Workspace } from "../workspace.js";
 import {
+  attemptFailureLines,
   deleteDoneMessage,
   downloadDoneMessage,
   extendDoneMessage,
@@ -144,6 +145,9 @@ export async function runInjectedPublishUpdateCommand(
       publishAd: sideEffects.updateAd!,
     });
 
+  for (const line of attemptFailureLines(result.events)) {
+    console.error(line);
+  }
   printDoneBlock(
     sideEffectDoneMessage(parsed.command, result.succeeded, result.failed),
   );
@@ -163,6 +167,9 @@ export async function runInjectedDeleteCommand(
   sideEffects: SideEffectHandlers,
   loaded?: LoadedSideEffectAds,
 ): Promise<number> {
+  if (parsed.onlineAdIds?.length) {
+    return await runOnlineDelete(parsed, parsed.onlineAdIds, sideEffects, loaded);
+  }
   const loadedContext = await loadInjectedSideEffectContext(
     parsed,
     sideEffects,
@@ -181,6 +188,56 @@ export async function runInjectedDeleteCommand(
     saveAdConfig: saveDataFile,
   });
 
+  printDoneBlock(deleteDoneMessage(result.deleted, result.processed));
+  return 0;
+}
+
+/**
+ * Deletes listings that exist only online (e.g. leftovers or duplicates).
+ * Each ID must be one of the account's published ads; nothing local changes.
+ */
+async function runOnlineDelete(
+  parsed: ParsedArgs,
+  onlineAdIds: readonly number[],
+  sideEffects: SideEffectHandlers,
+  loaded?: LoadedSideEffectAds,
+): Promise<number> {
+  const { config } = loaded ?? await loadSideEffectAds(parsed);
+  const publishedAds = await sideEffects.fetchPublishedAds!({ ads: [], config, parsed });
+  const onlineIds = new Set(
+    publishedAds.map((ad) => Number((ad as { id?: unknown }).id)).filter(Number.isFinite),
+  );
+  const ads: LoadedAd[] = [];
+  for (const id of onlineAdIds) {
+    if (!onlineIds.has(id)) {
+      console.error(`Online delete skipped: ${id} is not one of your published ads`);
+      continue;
+    }
+    const title = String(
+      (publishedAds.find((ad) => Number((ad as { id?: unknown }).id) === id) as { title?: unknown } | undefined)
+        ?.title ?? `online ad ${id}`,
+    );
+    ads.push({
+      ad: { id, title } as LoadedAd["ad"],
+      filePath: "",
+      raw: {},
+      relativePath: `online:${id}`,
+    } as LoadedAd);
+  }
+  if (!ads.length) {
+    printDoneBlock(deleteDoneMessage(0, 0));
+    return 0;
+  }
+
+  const result = await runDeleteAdsBatch(ads, {
+    afterDelete: "NONE",
+    deleteAd: sideEffects.deleteAd!,
+    deleteOldAdsByTitle: false,
+    publishedAds,
+  });
+  for (const event of result.events) {
+    console.error(`Online delete ${event.status}: ${event.relativePath.replace("online:", "")} ${event.title}`);
+  }
   printDoneBlock(deleteDoneMessage(result.deleted, result.processed));
   return 0;
 }
@@ -263,7 +320,8 @@ export async function runInjectedDownloadCommand(
       result.selector,
       result.downloaded,
       result.targetCount,
+      result.failed,
     ),
   );
-  return 0;
+  return result.failed > 0 && result.downloaded === 0 ? 1 : 0;
 }

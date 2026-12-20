@@ -50,6 +50,10 @@ to run listings, republication, reports, and buyer messages.
   listings.
 - Run the `due` republication on a schedule (for example daily) instead of
   counting days yourself.
+- To tell the user how old ads are or which are due, use the
+  `kleinanzeigen_list_ads` fields `ageDays`, `effectiveRepublicationInterval`
+  and `dueForRepublication`. `republicationInterval: null` only means the ad
+  has no own value; the `ad_defaults` interval still applies.
 - Never republish sold items: mark them with `kleinanzeigen_set_ad_fields`
   `sold: true` as soon as you learn an item is sold.
 - Before a scheduled `due` run, compare `kleinanzeigen_list_ads` with "Meine

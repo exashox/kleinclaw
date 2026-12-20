@@ -3,7 +3,7 @@ import { type ExtendAdHook } from "../extend-orchestration.js";
 import { type Config } from "../model/config-model.js";
 import { type CapturePublishError, type DeleteAdHook, type PublishedAdState, type PublishingResultHook, type PublishAdAttempt, type SleepHook } from "../publish-orchestration.js";
 import { type LoadedAd } from "../selection.js";
-export type Command = "publish" | "verify" | "delete" | "update" | "download" | "extend" | "update-check" | "update-content-hash" | "create-config" | "diagnose" | "market-search" | "messages" | "send-message" | "help" | "version";
+export type Command = "publish" | "verify" | "delete" | "update" | "download" | "extend" | "update-check" | "update-content-hash" | "create-config" | "diagnose" | "market-search" | "messages" | "send-message" | "own-ads" | "help" | "version";
 export interface ParsedArgs {
     command: Command | string;
     adsSelector: string;
@@ -16,6 +16,8 @@ export interface ParsedArgs {
     logfileArg: string | null;
     workspaceMode: "portable" | "xdg" | null;
     keepOldAds: boolean;
+    /** delete only: online ad IDs that have no local ad file (e.g. duplicates). */
+    onlineAdIds?: number[];
     fillOnly: boolean;
     allowLiveBrowser: boolean;
     verbose: boolean;
@@ -38,6 +40,8 @@ export interface ReadCommandOptions {
     text?: string;
     afterMessageId?: string;
     adId?: string;
+    /** send-message: the account owner's configured block (bank details), exempt from content checks. */
+    allowedText?: string;
     markRead?: boolean;
 }
 export interface CommandPreparation {

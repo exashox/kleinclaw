@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { TMP_ROOT } from "./helpers/tmp-root.js";
 import {
   buildRedactions,
   buildChildEnv,
@@ -50,7 +50,7 @@ function escapeRegExp(value) {
 function assertJsonOmits(value, needles) {
   const text = JSON.stringify(value);
   for (const needle of needles) {
-    assert.doesNotMatch(text, new RegExp(escapeRegExp(needle)));
+    assert.doesNotMatch(text, new RegExp(escapeRegExp(needle)), `payload leaks ${needle}`);
   }
 }
 
@@ -266,7 +266,7 @@ describe("kleinanzeigen CLI argument builder", () => {
 
 describe("kleinanzeigen CLI status", () => {
   it("checks executable capabilities without reading config contents", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-status-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-status-"));
     const mockCli = await writeExecutableMockScript(
       path.join(tmp, "mock-cli.mjs"),
       [
@@ -303,7 +303,7 @@ describe("kleinanzeigen CLI status", () => {
   });
 
   it("uses the embedded miniclaw runtime by default", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-status-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-status-"));
     const mockConfig = path.join(tmp, "config.yaml");
     await fs.writeFile(mockConfig, "password: should-not-be-read\n", "utf8");
 
@@ -316,6 +316,9 @@ describe("kleinanzeigen CLI status", () => {
     assert.equal(status.ok, true);
     assert.equal(status.executable, "miniclaw");
     assert.equal(status.version, "2026+miniclaw");
+    assert.equal(status.runtimeVersion, "2026+miniclaw");
+    const pkg = JSON.parse(await fs.readFile(new URL("../package.json", import.meta.url), "utf8"));
+    assert.equal(status.pluginVersion, pkg.version);
     assert.deepEqual(status.commands, {
       verify: true,
       diagnose: true,
@@ -331,7 +334,7 @@ describe("kleinanzeigen CLI status", () => {
 
 describe("browser config tools", () => {
   it("reads only the non-secret browser config section", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-browser-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-browser-"));
     const mockConfig = path.join(tmp, "config.yaml");
     await fs.writeFile(
       mockConfig,
@@ -369,7 +372,7 @@ describe("browser config tools", () => {
     ]);
     assert.equal(status.browser.configured.binaryLocation, "");
     assert.equal(status.browser.configured.usePrivateWindow, true);
-    assert.equal(status.browser.effective.userDataDir, path.join(".temp", "browser-profile"));
+    assert.equal(status.browser.effective.userDataDir, path.posix.join(".temp", "browser-profile"));
     assert.deepEqual(status.browser.configured.arguments, [
       "--disable-dev-shm-usage",
       "--no-sandbox",
@@ -379,7 +382,7 @@ describe("browser config tools", () => {
   });
 
   it("reports connect mode for an external browser", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-browser-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-browser-"));
     const mockConfig = path.join(tmp, "config.yaml");
     await fs.writeFile(
       mockConfig,
@@ -411,7 +414,7 @@ describe("browser config tools", () => {
   });
 
   it("updates only safe browser keys after confirmation", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-browser-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-browser-"));
     const mockConfig = path.join(tmp, "config.yaml");
     await fs.writeFile(
       mockConfig,
@@ -460,7 +463,7 @@ describe("browser config tools", () => {
   });
 
   it("omits config secrets and browser profile details from browser helper JSON", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-browser-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-browser-"));
     const mockConfig = path.join(tmp, "config.yaml");
     const profilePath = path.join(tmp, SENTINEL_PROFILE_DIR);
     const mockBrowser = path.join(tmp, "mock-browser");
@@ -533,7 +536,7 @@ describe("browser config tools", () => {
   });
 
   it("rejects custom browser settings for persistent config changes", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-browser-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-browser-"));
     const mockConfig = path.join(tmp, "config.yaml");
     const mockBrave = path.join(tmp, "brave");
     await fs.writeFile(mockBrave, "#!/usr/bin/env node\n", "utf8");
@@ -575,7 +578,7 @@ describe("browser config tools", () => {
   });
 
   it("checks a browser through miniclaw diagnostics without changing config", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-browser-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-browser-"));
     const mockConfig = path.join(tmp, "config.yaml");
     const mockBrowser = path.join(tmp, "mock-browser");
     const mockCli = await writeExecutableMockScript(
@@ -635,7 +638,7 @@ describe("ad authoring tools", () => {
   });
 
   it("reads one selected ad with contact fields redacted by default", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-read-ad-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-read-ad-"));
     const adDir = path.join(tmp, "drafts", "sample-listing");
     const adPath = path.join(adDir, "ad.yaml");
     await fs.mkdir(adDir, { recursive: true });
@@ -659,14 +662,14 @@ describe("ad authoring tools", () => {
     );
 
     assert.equal(result.ok, true);
-    assert.equal(result.adPath, path.join("drafts", "sample-listing", "ad.yaml"));
+    assert.equal(result.adPath, path.posix.join("drafts", "sample-listing", "ad.yaml"));
     assert.equal(result.summary.title, "Sample Listing Audio");
     assert.match(result.yaml, /name: \[redacted-contact\]/);
     assert.doesNotMatch(result.yaml, /Secret Name|01234/);
   });
 
   it("lists local image files with dimensions and miniclaw support", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-images-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-images-"));
     const adDir = path.join(tmp, "drafts", "sample-listing");
     await fs.mkdir(adDir, { recursive: true });
     await fs.writeFile(
@@ -692,7 +695,7 @@ describe("ad authoring tools", () => {
   });
 
   it("creates a safe inactive ad draft under configured roots", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-draft-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-draft-"));
     const adDir = path.join(tmp, "drafts", "sample-listing");
 
     const result = await draftKleinanzeigenAd(
@@ -722,7 +725,7 @@ describe("ad authoring tools", () => {
   });
 
   it("rejects draft image paths that escape the ad directory", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-draft-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-draft-"));
 
     await assert.rejects(
       () =>
@@ -742,7 +745,7 @@ describe("ad authoring tools", () => {
   });
 
   it("sets one YAML ad active without rewriting other fields", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-active-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-active-"));
     const adDir = path.join(tmp, "drafts", "lamp");
     const adPath = path.join(adDir, "ad.yaml");
     await fs.mkdir(adDir, { recursive: true });
@@ -781,7 +784,7 @@ describe("ad authoring tools", () => {
   });
 
   it("inserts an active flag when a YAML ad has no active field", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-active-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-active-"));
     const adDir = path.join(tmp, "drafts", "lamp");
     const adPath = path.join(adDir, "ad.yaml");
     await fs.mkdir(adDir, { recursive: true });
@@ -815,7 +818,7 @@ describe("ad authoring tools", () => {
 
 describe("scoped ad configs", () => {
   it("lists ad folders under configured roots", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-list-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-list-"));
     const adDir = path.join(tmp, "drafts", "sample-listing");
     await fs.mkdir(adDir, { recursive: true });
     await fs.writeFile(
@@ -836,9 +839,9 @@ describe("scoped ad configs", () => {
 
     assert.equal(result.ok, true);
     assert.equal(result.count, 1);
-    assert.equal(result.ads[0].relativeDirectory, path.join("drafts", "sample-listing"));
-    assert.equal(result.ads[0].adDirectory, path.join("drafts", "sample-listing"));
-    assert.equal(result.ads[0].adPath, path.join("drafts", "sample-listing", "ad.yaml"));
+    assert.equal(result.ads[0].relativeDirectory, path.posix.join("drafts", "sample-listing"));
+    assert.equal(result.ads[0].adDirectory, path.posix.join("drafts", "sample-listing"));
+    assert.equal(result.ads[0].adPath, path.posix.join("drafts", "sample-listing", "ad.yaml"));
     assert.equal(result.ads[0].title, "Sample Listing Audio");
     assert.equal(result.ads[0].id, "2923863425");
     assert.deepEqual(result.ads[0].imageGlobs, ["sample-listing_*.{jpg,png}"]);
@@ -850,7 +853,7 @@ describe("scoped ad configs", () => {
   });
 
   it("uses relative list handles for scoped read, activate, verify, and publish", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-handles-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-handles-"));
     const { adPath, adRoot, configPath } = await writeScopedAdFixture(
       tmp,
       [
@@ -885,7 +888,7 @@ describe("scoped ad configs", () => {
     const handle = list.ads[0];
 
     assert.equal(handle.adDirectory, "sample-listing");
-    assert.equal(handle.adPath, path.join("sample-listing", "ad.yaml"));
+    assert.equal(handle.adPath, path.posix.join("sample-listing", "ad.yaml"));
 
     const read = await readKleinanzeigenAd(
       { adDirectories: [handle.adDirectory] },
@@ -931,7 +934,7 @@ describe("scoped ad configs", () => {
   });
 
   it("rejects ambiguous relative ad handles without leaking roots", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-handles-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-handles-"));
     const rootA = path.join(tmp, "root-a");
     const rootB = path.join(tmp, "root-b");
     for (const root of [rootA, rootB]) {
@@ -955,7 +958,7 @@ describe("scoped ad configs", () => {
   });
 
   it("runs scoped operations by passing selected ad files", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-scope-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-scope-"));
     const adRoot = path.join(tmp, "ads");
     const adDir = path.join(adRoot, "sample-listing");
     const marker = path.join(tmp, "argv.json");
@@ -1014,7 +1017,7 @@ describe("scoped ad configs", () => {
   });
 
   it("scopes numeric local ad ID operations to matching ad files", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-id-scope-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-id-scope-"));
     const adRoot = path.join(tmp, "ads");
     const selectedDir = path.join(adRoot, "ONGOING", "armani-jeans-01");
     const unrelatedDir = path.join(adRoot, "ONGOING", "cut-n-run");
@@ -1095,7 +1098,7 @@ describe("scoped ad configs", () => {
   });
 
   it("does not scope numeric downloads through local ad files", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-id-download-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-id-download-"));
     const { adPath, adRoot, configPath } = await writeScopedAdFixture(
       tmp,
       "active: true\nid: 2923858274\ntitle: Sample Listing\n",
@@ -1134,7 +1137,7 @@ describe("scoped ad configs", () => {
   });
 
   it("keeps multi-ID operations unscoped unless every ID is local", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-id-partial-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-id-partial-"));
     const { adPath, adRoot, configPath } = await writeScopedAdFixture(
       tmp,
       "active: true\nid: 2923858274\ntitle: Sample Listing\n",
@@ -1172,8 +1175,87 @@ describe("scoped ad configs", () => {
     assert.equal(argv.includes(`--ad-file=${adPath}`), false);
   });
 
+  it("passes all local ad files to selector runs without explicit scope", async () => {
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-unscoped-"));
+    const adRoot = path.join(tmp, "ads");
+    const adPaths = [];
+    for (const name of ["charger", "lamp"]) {
+      const adDir = path.join(adRoot, name);
+      await fs.mkdir(adDir, { recursive: true });
+      const adPath = path.join(adDir, "ad.yaml");
+      await fs.writeFile(adPath, `active: true\ntitle: ${name}\n`, "utf8");
+      adPaths.push(adPath);
+    }
+    const legacyPath = path.join(tmp, "legacy", "ad_old.yaml");
+    await fs.mkdir(path.dirname(legacyPath), { recursive: true });
+    await fs.writeFile(legacyPath, "active: true\ntitle: legacy\n", "utf8");
+    const configPath = path.join(tmp, "config.yaml");
+    await fs.writeFile(
+      configPath,
+      'ad_files:\n  - "./**/ad_*.{json,yml,yaml}"\ncategories: {}\n',
+      "utf8",
+    );
+    const marker = path.join(tmp, "argv.json");
+    const mockCli = await writeExecutableMockScript(
+      path.join(tmp, "mock-cli.mjs"),
+      [
+        "#!/usr/bin/env node",
+        "import fs from 'node:fs';",
+        `fs.writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)));`,
+        "console.log('DONE: (Re-)published 0 ads');",
+      ],
+    );
+
+    const result = await runKleinanzeigenOperation(
+      "publish",
+      { confirm: true },
+      withMockMiniclawScript(mockCli, { configPath, adRoots: [adRoot] }),
+    );
+    const argv = JSON.parse(await fs.readFile(marker, "utf8"));
+    const adFiles = argv.filter((arg) => arg.startsWith("--ad-file=")).map((arg) => arg.slice(10));
+    const expected = await Promise.all([...adPaths, legacyPath].map((entry) => fs.realpath(entry)));
+
+    assert.equal(result.ok, true);
+    assert.deepEqual(adFiles.sort(), expected.sort());
+    assert.equal(argv.includes("--ads=due"), true);
+  });
+
+  it("reports the effective republication interval and due state in list_ads", async () => {
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-due-"));
+    const adRoot = path.join(tmp, "ads");
+    const configPath = path.join(tmp, "config.yaml");
+    await fs.writeFile(
+      configPath,
+      "ad_defaults:\n  active: true\n  republication_interval: 14\ncategories: {}\n",
+      "utf8",
+    );
+    const day = 24 * 60 * 60 * 1000;
+    const fixtures = {
+      old: `active: true\nid: 1\ntitle: old\nupdated_on: ${new Date(Date.now() - 20 * day).toISOString()}\n`,
+      fresh: `active: true\nid: 2\ntitle: fresh\nupdated_on: ${new Date(Date.now() - 3 * day).toISOString()}\n`,
+      custom: "active: true\nid: 3\ntitle: custom\nrepublication_interval: 30\n" +
+        `updated_on: ${new Date(Date.now() - 20 * day).toISOString()}\n`,
+      paused: `active: false\nid: 4\ntitle: paused\nupdated_on: ${new Date(Date.now() - 40 * day).toISOString()}\n`,
+    };
+    for (const [name, yaml] of Object.entries(fixtures)) {
+      await fs.mkdir(path.join(adRoot, name), { recursive: true });
+      await fs.writeFile(path.join(adRoot, name, "ad.yaml"), yaml, "utf8");
+    }
+
+    const result = await listKleinanzeigenAds({ configPath, adRoots: [adRoot] });
+    const byTitle = Object.fromEntries(result.ads.map((ad) => [ad.title, ad]));
+
+    assert.equal(byTitle.old.effectiveRepublicationInterval, 14);
+    assert.equal(byTitle.old.ageDays, 20);
+    assert.equal(byTitle.old.dueForRepublication, true);
+    assert.equal(byTitle.fresh.dueForRepublication, false);
+    assert.equal(byTitle.custom.effectiveRepublicationInterval, 30);
+    assert.equal(byTitle.custom.dueForRepublication, false);
+    assert.equal(byTitle.paused.dueForRepublication, false);
+  });
+
   it("does not create scoped temp configs on success or failure", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-temp-config-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-temp-config-"));
     const { adDir, adPath, adRoot, configPath } = await writeScopedAdFixture(tmp);
     const profilePath = path.join(tmp, SENTINEL_PROFILE_DIR);
     await fs.writeFile(
@@ -1249,7 +1331,7 @@ describe("scoped ad configs", () => {
   });
 
   it("rejects scoped ad paths outside configured ad roots", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-scope-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-scope-"));
     const adRoot = path.join(tmp, "ads");
     const outside = path.join(tmp, "outside");
     const configPath = path.join(tmp, "config.yaml");
@@ -1273,7 +1355,7 @@ describe("scoped ad configs", () => {
   });
 
   it("blocks scoped publish when the selected ad is inactive", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-preflight-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-preflight-"));
     const adDir = path.join(tmp, "ads", "lamp");
     const configPath = path.join(tmp, "config.yaml");
     const marker = path.join(tmp, "miniclaw-ran");
@@ -1315,7 +1397,7 @@ describe("scoped ad configs", () => {
   });
 
   it("returns publish success evidence even when the process exits noisy", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-outcome-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-outcome-"));
     const { adDir, adRoot, configPath } = await writeScopedAdFixture(tmp);
     const mockCli = await writeExecutableMockScript(
       path.join(tmp, "mock-cli.mjs"),
@@ -1345,7 +1427,7 @@ describe("scoped ad configs", () => {
   });
 
   it("uses selected ad config changes as publish success evidence", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-outcome-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-outcome-"));
     const { adDir, adPath, adRoot, configPath } = await writeScopedAdFixture(tmp);
     const mockCli = await writeExecutableMockScript(
       path.join(tmp, "mock-cli.mjs"),
@@ -1372,7 +1454,7 @@ describe("scoped ad configs", () => {
     assert.equal(result.outcome.status, "succeeded");
     assert.deepEqual(result.outcome.changedAdConfigs, [
       {
-        adPath: path.join("sample-listing", "ad.yaml"),
+        adPath: path.posix.join("sample-listing", "ad.yaml"),
         title: "Sample Listing",
         id: "2923863425",
         changedFields: ["id"],
@@ -1381,7 +1463,7 @@ describe("scoped ad configs", () => {
   });
 
   it("parses delete completion counts as changed and total ads", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-outcome-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-outcome-"));
     const { adDir, adRoot, configPath } = await writeScopedAdFixture(
       tmp,
       "title: Sample Listing\nid: 2923863425\n",
@@ -1413,7 +1495,7 @@ describe("scoped ad configs", () => {
 
 describe("diagnostics", () => {
   it("adds structured guidance for miniclaw validation errors", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-diag-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-diag-"));
     const adDir = path.join(tmp, "drafts", "cut-n-run");
     await fs.mkdir(adDir, { recursive: true });
     await fs.writeFile(
@@ -1433,13 +1515,13 @@ describe("diagnostics", () => {
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0].kind, "ad_validation");
     assert.equal(diagnostics[0].field, "title");
-    assert.equal(diagnostics[0].adPath, path.join("drafts", "cut-n-run", "ad.yaml"));
+    assert.equal(diagnostics[0].adPath, path.posix.join("drafts", "cut-n-run", "ad.yaml"));
     assert.equal(diagnostics[0].titleLength, 75);
     assert.equal(diagnostics[0].limit, 65);
   });
 
   it("returns diagnostics and next actions from failed miniclaw runs", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-diag-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-diag-"));
     const adDir = path.join(tmp, "drafts", "cut-n-run");
     const unrelatedDir = path.join(tmp, "SOLD", "shoes");
     const mockCli = await writeExecutableMockScript(
@@ -1480,7 +1562,7 @@ describe("diagnostics", () => {
     );
 
     assert.equal(result.ok, false);
-    assert.equal(result.diagnostics[0].adPath, path.join("drafts", "cut-n-run", "ad.yaml"));
+    assert.equal(result.diagnostics[0].adPath, path.posix.join("drafts", "cut-n-run", "ad.yaml"));
     assert.equal(result.diagnostics[0].candidates.length, 1);
     assert.deepEqual(result.nextActions, [
       "use kleinanzeigen_list_ads to find the target ad",
@@ -1490,7 +1572,7 @@ describe("diagnostics", () => {
   });
 
   it("does not attribute scoped title errors to unrelated long-title ads", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-diag-scope-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-diag-scope-"));
     const selectedDir = path.join(tmp, "ONGOING", "armani-jeans-01");
     const unrelatedDir = path.join(tmp, "ONGOING", "cut-n-run");
     const mockCli = await writeExecutableMockScript(
@@ -1571,7 +1653,7 @@ describe("redacted output handling", () => {
   });
 
   it("redacts the config parent workspace path", () => {
-    const configPath = path.join(os.tmpdir(), "kleinclaw-redactions", "config.yaml");
+    const configPath = path.join(TMP_ROOT, "kleinclaw-redactions", "config.yaml");
     const workspacePath = path.dirname(configPath);
     const output = sanitizeText(
       [`Workspace: ${workspacePath}`, `Config: ${configPath}`].join("\n"),
@@ -1595,7 +1677,7 @@ describe("redacted output handling", () => {
   });
 
   it("keeps agent-facing failure payloads free of local paths and secrets", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-errors-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-errors-"));
     const adRoot = path.join(tmp, "ads");
     const adDir = path.join(adRoot, "sample-listing");
     const outsideDir = path.join(tmp, "outside");
@@ -1647,12 +1729,15 @@ describe("redacted output handling", () => {
           { adDirectories: [outsideDir] },
         ),
       );
-      payloads.push(
-        await executeKleinanzeigenTool(
-          { ...baseConfig, configPath: unreadableConfigPath },
-          "kleinanzeigen_browser_status",
-        ),
-      );
+      // Windows has no POSIX file modes, so the config stays readable there.
+      if (process.platform !== "win32") {
+        payloads.push(
+          await executeKleinanzeigenTool(
+            { ...baseConfig, configPath: unreadableConfigPath },
+            "kleinanzeigen_browser_status",
+          ),
+        );
+      }
       payloads.push(
         await executeKleinanzeigenTool(
           withMockMiniclawScript(mockCli, {
@@ -1774,7 +1859,7 @@ describe("category search", () => {
 describe("ad field changes", () => {
   it("changes price and marks an ad sold so it is never republished", async () => {
     const { setKleinanzeigenAdFields, listKleinanzeigenAds } = await import("../src/cli.js");
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-fields-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-fields-"));
     const adDir = path.join(tmp, "lamp");
     const adPath = path.join(adDir, "ad.yaml");
     await fs.mkdir(adDir, { recursive: true });
@@ -1864,7 +1949,7 @@ describe("ad field changes", () => {
 
 describe("browser read tools", () => {
   async function browserReadConfig(result, { code = 0, stderr = "" } = {}) {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-read-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-read-"));
     const configPath = path.join(tmp, "config.yaml");
     await fs.writeFile(configPath, "ad_files: []\n", "utf8");
     const calls = [];
@@ -1953,7 +2038,7 @@ describe("browser read tools", () => {
 
 describe("negotiation and replies", () => {
   async function workspaceWithAd({ price = "100", priceType = "NEGOTIABLE" } = {}) {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-reply-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-reply-"));
     const configPath = path.join(tmp, "config.yaml");
     await fs.writeFile(configPath, "ad_files:\n  - ads/**/ad.yaml\n", "utf8");
     const adDir = path.join(tmp, "ads", "schreibtischlampe");
@@ -2114,6 +2199,56 @@ describe("negotiation and replies", () => {
     await assert.rejects(
       () => sendKleinanzeigenMessage(reply({ confirm: false }), config),
       /confirm must be true/,
+    );
+    assert.equal(calls.length, callsBefore, "refused replies never reach the browser");
+  });
+
+  it("inserts only the configured bank details for {bankverbindung}", async () => {
+    const { calls, config: base } = await workspaceWithAd();
+    const config = {
+      ...base,
+      paymentDetails: { accountHolder: "Max Muster", iban: "de89370400440532013000", bic: "COBADEFFXXX" },
+    };
+    const block = "Kontoinhaber: Max Muster\nIBAN: DE89 3704 0044 0532 0130 00\nBIC: COBADEFFXXX";
+
+    const sent = await sendKleinanzeigenMessage(
+      reply({ text: "Gerne per Überweisung an:\n{bankverbindung}\nDanke!", includePaymentDetails: true }),
+      config,
+    );
+    assert.equal(sent.paymentDetailsIncluded, true);
+    let args = calls.at(-1);
+    assert.ok(args.includes(`--text=Gerne per Überweisung an:\n${block}\nDanke!`));
+    assert.ok(args.includes(`--allow-text=${block}`));
+
+    await sendKleinanzeigenMessage(reply({ text: "Gerne per Überweisung.", includePaymentDetails: true }), config);
+    args = calls.at(-1);
+    assert.ok(args.includes(`--text=Gerne per Überweisung.\n\n${block}`), "appended without placeholder");
+
+    await sendKleinanzeigenMessage(reply(), config);
+    assert.ok(!calls.at(-1).some((arg) => arg.startsWith("--allow-text")));
+
+    const callsBefore = calls.length;
+    await assert.rejects(
+      () => sendKleinanzeigenMessage(reply({ text: "An: {bankverbindung}" }), config),
+      /includePaymentDetails: true/,
+    );
+    await assert.rejects(
+      () => sendKleinanzeigenMessage(
+        reply({ text: "IBAN DE89 3704 0044 0532 0130 00 {bankverbindung}", includePaymentDetails: true }),
+        config,
+      ),
+      /reply not sent: .*IBAN|long number/,
+    );
+    await assert.rejects(
+      () => sendKleinanzeigenMessage(reply({ text: "{bankverbindung}", includePaymentDetails: true }), base),
+      /no bank details configured/,
+    );
+    await assert.rejects(
+      () => sendKleinanzeigenMessage(
+        reply({ text: "{bankverbindung}", includePaymentDetails: true }),
+        { ...config, paymentDetails: { accountHolder: "Max Muster", iban: "DE89370400440532013001" } },
+      ),
+      /not a valid IBAN/,
     );
     assert.equal(calls.length, callsBefore, "refused replies never reach the browser");
   });

@@ -26,6 +26,7 @@ const READ_OPTIONS = [
     ["--text", "text", "string"],
     ["--after", "afterMessageId", "string"],
     ["--ad-id", "adId", "string"],
+    ["--allow-text", "allowedText", "string"],
 ];
 function readNumberOption(name, value) {
     const trimmed = value.trim();
@@ -78,6 +79,16 @@ export function parseArgs(argv) {
         }
         if (arg === "--allow-live-browser") {
             parsed.allowLiveBrowser = true;
+            continue;
+        }
+        if (arg.startsWith("--online-ads")) {
+            const option = readOptionValue(argv, index, "--online-ads");
+            const ids = option.value.split(",").map((part) => part.trim()).filter(Boolean);
+            if (!ids.length || ids.some((id) => !/^\d{5,}$/.test(id))) {
+                throw new Error("--online-ads expects comma-separated numeric ad IDs");
+            }
+            parsed.onlineAdIds = ids.map((id) => Number.parseInt(id, 10));
+            index = option.nextIndex;
             continue;
         }
         if (arg.startsWith("--ads")) {

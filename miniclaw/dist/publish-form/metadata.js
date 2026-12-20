@@ -8,6 +8,14 @@ function formatUtcIsoSeconds(date) {
     return date.toISOString().replace(/\.\d{3}Z$/, "+00:00");
 }
 export function updateAdConfigAfterPublish(adConfig, ad, adId, mode = AdUpdateStrategy.Replace, now = new Date()) {
+    // Keep earlier IDs of this listing for traceability.
+    const previousId = ad.id;
+    if (previousId !== null && previousId !== undefined && previousId !== adId) {
+        const history = Array.isArray(adConfig.previous_ids) ? adConfig.previous_ids : [];
+        if (!history.some((entry) => Number(entry) === Number(previousId))) {
+            adConfig.previous_ids = [...history, previousId];
+        }
+    }
     adConfig.id = adId;
     adConfig.content_hash = contentHashForAd(adConfig);
     adConfig.updated_on = formatUtcIsoSeconds(now);

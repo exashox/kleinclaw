@@ -105,7 +105,7 @@ export async function loadSelectedAds({ configPath, config, selector, adFileOver
     for (const filePath of adFiles) {
         const raw = asAdInput(await loadDataFile(filePath));
         const ad = toAd(raw, config.adDefaults);
-        const relativePath = path.relative(root, filePath);
+        const relativePath = path.relative(root, filePath).split(path.sep).join("/");
         if (ignoreInactive && !ad.active) {
             continue;
         }

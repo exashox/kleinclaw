@@ -6,7 +6,7 @@
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { runMarketSearch, runMessages, runSendMessage } from "./cli/browser-reads.js";
+import { runMarketSearch, runMessages, runOwnAds, runSendMessage } from "./cli/browser-reads.js";
 import { VERSION, usage } from "./cli/help.js";
 import { createDefaultConfig, runDiagnose, runUpdateCheck, updateContentHashes, verifyConfig, } from "./cli/local-commands.js";
 import { parseArgs, prepareCommand } from "./cli/parser.js";
@@ -50,6 +50,8 @@ export async function run(argv = process.argv, options = {}) {
             return runMessages(parsed, workspace);
         case "send-message":
             return runSendMessage(parsed, workspace);
+        case "own-ads":
+            return runOwnAds(parsed, workspace);
         case "publish":
         case "update":
         case "delete":

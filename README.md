@@ -116,6 +116,10 @@ sandbox policy, not the install source. See [Configure](#configure) for the
 conditional grants. Those steps use `openclaw config file`, so they also work
 on the remaining inferior platforms :) .
 
+To check which KleinClaw version is running, ask the agent for
+`kleinanzeigen_status`: `pluginVersion` is the plugin version, `runtimeVersion`
+the embedded miniclaw runtime.
+
 ### Built-in skill
 
 The plugin ships a built-in `kleinanzeigen-helper-skill`, so agents get workflow
@@ -197,6 +201,11 @@ Plugin config fields:
 - `timeoutMs`: maximum runtime for one local miniclaw command (status, verify,
   market search, messages), from `1000` to `600000` milliseconds. Defaults to
   `120000`.
+- Agent harness budget: some OpenClaw agent harnesses bound each tool call on
+  their own (the Codex harness: 90 seconds unless the call passes `timeoutMs`,
+  at most 600000). All browser tools therefore accept `timeoutMs` and ask the
+  agent to pass `600000`. A harness timeout does not stop the miniclaw process;
+  it keeps running and may still finish the publish.
 - `liveTimeoutMs`: maximum runtime for one live browser run (publish, update,
   delete, download, extend, sync check), from `1000` to `1800000`
   milliseconds. Defaults to `600000` (or `timeoutMs` if that is higher). A run
@@ -209,6 +218,13 @@ Plugin config fields:
   asks only for side-effect tools. Choosing **Always allow** stores `none`,
   which disables KleinClaw's OpenClaw prompt while preserving tool-level
   `confirm: true` gates.
+- `paymentDetails`: optional, your own bank details for buyers who pay by
+  transfer: `{ "accountHolder": "…", "iban": "DE…", "bic": "…" }` (`bic`
+  optional; the IBAN checksum is verified). The agent never types them: it
+  writes `{bankverbindung}` in a reply and sets `includePaymentDetails: true` on
+  `kleinanzeigen_send_message`, which inserts the block. Any other account
+  number in a reply is still refused. Replies go through the message API, so
+  the web chat's fraud warning dialog does not appear.
 
 The `full` tool profile exposes KleinClaw after installation without a separate
 tool grant. The `coding` profile filters arbitrary native plugin tools, so add
@@ -443,10 +459,31 @@ kleinanzeigen.de by hand. `apply` takes over selected online fields,
 the next `update` does not resend the same content. The check opens the live
 browser but changes nothing on Kleinanzeigen.
 
+`kleinanzeigen_reference_images` downloads the images of another online
+listing (`referenceAdId`, e.g. the old copy before a republish) in their online
+order into `.kleinclaw/reference-images` next to the miniclaw config and lists
+them next to the local images of one ad. The agent matches the pictures and
+writes the order with `kleinanzeigen_set_ad_images`; nothing changes online or
+in `ad.yaml`. Each call replaces the previous reference set.
+
 #### Two-way sync
 
-`kleinanzeigen_sync` checks up to 20 published ads in one browser run, the ones
-synced longest ago first. `online_hash` and `last_synced_on` in `ad.yaml`
+`kleinanzeigen_sync` works in two stages. First it reads "Meine Anzeigen" (the
+account's ad list, one request per page) and matches it with the local ads:
+
+- listed under the stored ID: the ad goes on to the detail check;
+- not listed under its ID, but exactly one unclaimed online ad has the same
+  title: the ad was republished; the new ID is saved in `ad.yaml`
+  (`idRelinked: "relinked"`, `previousKleinanzeigenId`; only reported in a dry
+  run);
+- not listed at all: `missing_online`; several title matches:
+  `ambiguous_online` with `onlineCandidates`;
+- online ads without a local ad are listed in `overview.onlineOnly`.
+
+If the list cannot be read completely, the sync falls back to the detail check
+alone (`overview.available: false`). Then it checks published ads in one
+browser run (`maxAds`, default 5, at most 20): republished ads and ads whose
+listed title or state differs first, then the ones synced longest ago. `online_hash` and `last_synced_on` in `ad.yaml`
 remember the live state of the last sync; both are excluded from the content
 hash. Per ad it decides:
 
@@ -457,7 +494,22 @@ hash. Per ad it decides:
 | changed | changed | `conflict`: nothing written, the user decides per field |
 | any | equal | `in_sync` |
 
-Ads that are not online any more are reported as `not_found_online`.
+Without the overview, ads whose page is not found are reported as
+`not_found_online`; ads whose page could not be read are `download_failed` with
+the reason. A browser run that ends early (time limit, lost browser connection)
+reports the ads it did not reach as `not_checked`. When the call
+passes `timeoutMs`, the browser run stops 60 seconds earlier, so the agent still
+gets the ads read so far (`partial: true`); the ads it did not reach are
+`not_checked`.
+
+Fields that could not be read online (shipping shown as `NOT_APPLICABLE`, an
+empty `sell_directly`, no images at all) are not compared, so a changed page
+layout never looks like an online edit (`onlineImagesUnreadable: true` marks
+the image case). A category ID without its third level (`210/223`) matches the
+more specific local category. When the page puts `Gelöscht •` or `Verkauft •`
+in front of the title, the ad is reported as `deleted_online` or `sold_online`
+and nothing is taken over; `Reserviert •` is ignored for the comparison and
+reported as `reserved: true`.
 `dryRun: true` only reports (`would_pull`). Run it on a schedule, for example
 once a day with an OpenClaw cron job that asks the agent to sync and report.
 

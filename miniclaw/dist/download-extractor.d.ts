@@ -1,10 +1,11 @@
 import { type DownloadImage, type DownloadImageOptions } from "./download-extractor/images.js";
+import { type ProbingController } from "./download-extractor/probe.js";
 import { type AdInput, type ContactInput } from "./model/ad-model.js";
 import { type Config } from "./model/config-model.js";
 import { By, type WebElement, type WebLocator, type WebRequestOptions, type WebResponse } from "./web-primitives.js";
 export { sanitizeFolderName, } from "./download-extractor/naming.js";
 export { AD_SCHEMA_HEADER, FileExistsError, } from "./download-extractor/persistence.js";
-export interface DownloadExtractorController {
+export interface DownloadExtractorController extends ProbingController {
     readonly page?: {
         url?: string;
     };
@@ -69,6 +70,12 @@ export declare class DownloadAdExtractor {
     extractSellDirectlyFromAdPage(): Promise<boolean | null>;
     extractContactFromAdPage(): Promise<ContactInput>;
     extractAdPageInfo(directory: string, adId: number, adFileStem: string, options?: DownloadAdOptions): Promise<AdInput>;
+    /**
+     * Reads the creation date best effort. Its position on the page changes with
+     * every layout update, and the date is metadata only (not part of the content
+     * hash), so a missing date must not fail the download.
+     */
+    extractCreationDateFromAdPage(): Promise<string | null>;
     extractAdPageInfoWithDirectoryHandling(relativeDirectory: string, adId: number, options?: DownloadAdOptions): Promise<ExtractAdPageInfoResult>;
     downloadAd(adId: number, options?: DownloadAdOptions): Promise<void>;
 }

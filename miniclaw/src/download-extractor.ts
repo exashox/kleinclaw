@@ -45,6 +45,11 @@ import {
   STAGING_DIR_PREFIX,
 } from "./download-extractor/persistence.js";
 import {
+  elementPresent,
+  type ProbingController,
+} from "./download-extractor/probe.js";
+import { reportPageStructure } from "./download-extractor/page-structure.js";
+import {
   contentHashForLoadedAd,
   toAd,
   type AdInput,
@@ -69,9 +74,12 @@ export {
 } from "./download-extractor/persistence.js";
 
 const LOG_SNIPPET_LIMIT = 120;
+const MAIN_INFO_DATE_SCRIPT = String.raw`Array.from(document.querySelectorAll("#viewad-main-info span"))
+  .map((el) => (el.textContent || "").trim())
+  .find((text) => /^\d{2}\.\d{2}\.\d{4}$/.test(text)) || ""`;
 const ELLIPSIS = "...";
 
-export interface DownloadExtractorController {
+export interface DownloadExtractorController extends ProbingController {
   readonly page?: { url?: string };
   webExecute(jscode: string): Promise<unknown>;
   webFind(
@@ -313,27 +321,70 @@ export class DownloadAdExtractor {
     info.contact = await this.extractContactFromAdPage();
     info.id = adId;
 
-    let creationDate: string;
-    try {
-      creationDate = await this.controller.webText(
+    info.created_on = await this.extractCreationDateFromAdPage();
+    info.updated_on = null;
+
+    const missing = [
+      ...(info.images.length === 0 ? ["images"] : []),
+      ...(info.shipping_type === "NOT_APPLICABLE" ? ["shipping"] : []),
+      ...(info.created_on === null ? ["created_on"] : []),
+      ...(/^\s*\S+\s*[•·]\s*/.test(title) ? ["title_label"] : []),
+    ];
+    if (missing.length) {
+      await reportPageStructure(this.controller, adId, missing);
+    }
+    info.content_hash = contentHashForLoadedAd(toAd(info, this.config.adDefaults));
+    return info;
+  }
+
+  /**
+   * Reads the creation date best effort. Its position on the page changes with
+   * every layout update, and the date is metadata only (not part of the content
+   * hash), so a missing date must not fail the download.
+   */
+  async extractCreationDateFromAdPage(): Promise<string | null> {
+    const selectors: Array<[By, string]> = [
+      [
         By.XPATH,
         "/html/body/div[1]/div[2]/div/section[2]/section/section/" +
           "article/div[3]/div[2]/div[2]/div[1]/span",
-      );
-    } catch (error) {
-      if (!(error instanceof TimeoutError)) {
-        throw error;
+      ],
+      [By.CSS_SELECTOR, "#viewad-extra-info > div:nth-child(1) > span:nth-child(2)"],
+    ];
+    const candidates: string[] = [];
+    for (const [type, value] of selectors) {
+      if (!(await elementPresent(this.controller, type, value))) {
+        continue;
       }
-      creationDate = await this.controller.webText(
-        By.CSS_SELECTOR,
-        "#viewad-extra-info > div:nth-child(1) > span:nth-child(2)",
-      );
+      try {
+        candidates.push(await this.controller.webText(type, value));
+      } catch (error) {
+        if (!(error instanceof TimeoutError)) {
+          throw error;
+        }
+      }
     }
+    // Fallback: the first German date in the extra-info box, wherever it sits now.
+    const extraInfo = await this.controller.webExecute(
+      "document.querySelector('#viewad-extra-info')?.innerText ?? ''",
+    ).catch(() => "");
+    candidates.push(String(extraInfo ?? ""));
+    // Layout of 2026-11: a span holding only the date in the main info box.
+    const mainInfoDate = await this.controller.webExecute(MAIN_INFO_DATE_SCRIPT).catch(() => "");
+    candidates.push(String(mainInfoDate ?? ""));
 
-    info.created_on = parseGermanCreationDate(creationDate);
-    info.updated_on = null;
-    info.content_hash = contentHashForLoadedAd(toAd(info, this.config.adDefaults));
-    return info;
+    for (const candidate of candidates) {
+      const match = /\b(\d{2}\.\d{2}\.\d{4})\b/.exec(candidate);
+      if (!match) {
+        continue;
+      }
+      try {
+        return parseGermanCreationDate(match[1]!);
+      } catch {
+        continue;
+      }
+    }
+    return null;
   }
 
   async extractAdPageInfoWithDirectoryHandling(

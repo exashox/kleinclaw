@@ -17,6 +17,8 @@ export enum Is {
 
 export interface WebElement {
   click?(): Promise<void>;
+  // Real (trusted) mouse click at the element center, for pages that ignore el.click().
+  mouseClick?(): Promise<void>;
   fill?(value: string): Promise<void>;
   press?(key: string): Promise<void>;
   pressSequentially?(value: string): Promise<void>;

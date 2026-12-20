@@ -52,6 +52,7 @@ import {
   extractOwnAdUrls,
 } from "./publish-side-effects/ad-overview.js";
 import { deletePublishedAd } from "./publish-side-effects/delete-hook.js";
+import { adIdLogPath, appendAdIdLog } from "./ad-id-log.js";
 import {
   downloadAdWithBrowser,
   navigateToDownloadedAdPage,
@@ -175,18 +176,29 @@ async function waitForPublishingResult(
   throw new TimeoutError("Publishing result was not confirmed");
 }
 
+function adFileForLog(adFile: string, logPath: string | null): string | undefined {
+  if (!adFile) {
+    return undefined;
+  }
+  return logPath
+    ? path.relative(path.dirname(path.dirname(logPath)), adFile).split(path.sep).join("/")
+    : path.basename(adFile);
+}
+
 async function runPublishForm(
   controller: BrowserPublishController,
   context: PublishAttemptContext,
   mode: AdUpdateStrategy,
   {
     formOptions,
+    idLogPath,
     now,
     publishAdFormImpl,
     rootUrl,
     saveAdConfig,
   }: {
     formOptions: BrowserPublishFormOptions;
+    idLogPath: string | null;
     now: () => Date;
     publishAdFormImpl: CreateBrowserPublishUpdateSideEffectsOptions["publishAdFormImpl"];
     rootUrl: string;
@@ -197,7 +209,8 @@ async function runPublishForm(
     mode,
     now: now(),
   });
-  await (publishAdFormImpl ?? publishAdForm)(
+  const previousId = context.ad.id;
+  const outcome = await (publishAdFormImpl ?? publishAdForm)(
     controller,
     context.ad,
     {
@@ -210,6 +223,16 @@ async function runPublishForm(
       saveAdConfig,
     },
   );
+  const adId = (outcome as { adId?: number | null } | undefined)?.adId ?? null;
+  if (adId !== null) {
+    await appendAdIdLog(idLogPath, {
+      event: mode === AdUpdateStrategy.Replace ? "published" : "updated",
+      id: adId,
+      previousId,
+      title: context.ad.title,
+      adFile: adFileForLog(context.adFile, idLogPath),
+    }, now());
+  }
 }
 
 export async function createBrowserPublishUpdateSideEffects(
@@ -241,6 +264,7 @@ export async function createBrowserPublishUpdateSideEffects(
   }: CreateBrowserPublishUpdateSideEffectsOptions = {},
 ): Promise<BrowserPublishUpdateSideEffects> {
   const timeouts = config.timeouts;
+  const idLogPath = configPath ? adIdLogPath(configPath) : null;
   const resolvedFormOptions: BrowserPublishFormOptions = {
     ...formOptions,
     captchaDetectionTimeout:
@@ -346,11 +370,29 @@ export async function createBrowserPublishUpdateSideEffects(
         await activeSession.close();
       }
     },
-    deleteAd: (context) => deletePublishedAd(
-      activeController,
-      rootUrl,
-      context,
-    ),
+    deleteAd: async (context) => {
+      const targetId = context.ad.id;
+      const logBase = {
+        id: targetId,
+        title: context.ad.title,
+        adFile: adFileForLog(context.adFile, idLogPath),
+      };
+      try {
+        const deleted = await deletePublishedAd(activeController, rootUrl, context);
+        await appendAdIdLog(idLogPath, {
+          ...logBase,
+          event: deleted ? "deleted" : "delete-not-found",
+        }, now());
+        return deleted;
+      } catch (error) {
+        await appendAdIdLog(idLogPath, {
+          ...logBase,
+          event: "delete-failed",
+          error: `${(error as Error).name}: ${(error as Error).message}`.slice(0, 300),
+        }, now());
+        throw error;
+      }
+    },
     downloadAd: (context) => downloadAdWithBrowser(
       config,
       activeController,
@@ -389,6 +431,7 @@ export async function createBrowserPublishUpdateSideEffects(
       AdUpdateStrategy.Replace,
       {
         formOptions: resolvedFormOptions,
+        idLogPath,
         now,
         publishAdFormImpl,
         rootUrl,
@@ -401,6 +444,7 @@ export async function createBrowserPublishUpdateSideEffects(
       AdUpdateStrategy.Modify,
       {
         formOptions: resolvedFormOptions,
+        idLogPath,
         now,
         publishAdFormImpl,
         rootUrl,

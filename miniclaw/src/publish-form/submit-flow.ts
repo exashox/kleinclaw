@@ -9,8 +9,14 @@ import {
   CAPTCHA_IFRAME_SELECTOR,
   CONFIRMATION_URL_FRAGMENT,
   IMPRINT_GUIDANCE_SUBMIT_ID,
+  NEXT_STEP_BUTTON_XPATH,
   NO_IMAGE_HINT_BUTTON_XPATH,
+  PACKAGE_PAGE_XPATH,
+  PACKAGE_PUBLISH_BUTTON_XPATH,
   PAYMENT_FORM_ID,
+  BASIC_PACKAGE_LABEL_SELECTOR,
+  type BasicPackageMode,
+  selectBasicPackageJs,
   SUBMIT_BUTTON_XPATH,
   TRACKING_SCRIPT_TEXT_JS,
   VISIBILITY_UPSELL_SKIP_BUTTON_XPATH,
@@ -201,6 +207,102 @@ async function handlePostSubmitPrompts(
   }
 }
 
+export class PackageSelectionError extends Error {
+  constructor(state: string) {
+    super(`Free Basis package could not be selected safely (${state})`);
+    this.name = "PackageSelectionError";
+  }
+}
+
+// Two-step flow: "Naechster Schritt" leads to a package page. Only the free
+// Basis package is ever chosen; anything else aborts before publishing.
+async function clickSubmitButton(
+  controller: Pick<
+    PublishingFormController,
+    "webClick" | "webExecute" | "webProbe" | "webSleep"
+  >,
+  {
+    packageSelectionTimeout = 30,
+    publishButtonTimeout = 4,
+    quickDomTimeout,
+  }: Pick<
+    SubmitAdOptions,
+    "packageSelectionTimeout" | "publishButtonTimeout" | "quickDomTimeout"
+  > = {},
+): Promise<void> {
+  const nextStepButton = await controller.webProbe(
+    By.XPATH,
+    NEXT_STEP_BUTTON_XPATH,
+    { timeout: quickDomTimeout },
+  );
+  if (nextStepButton === null) {
+    await controller.webClick(By.XPATH, SUBMIT_BUTTON_XPATH);
+    return;
+  }
+
+  await clickElement(nextStepButton, "Unable to continue to package selection");
+  const packagePage = await controller.webProbe(
+    By.XPATH,
+    PACKAGE_PAGE_XPATH,
+    { timeout: packageSelectionTimeout },
+  );
+  if (packagePage === null) {
+    // "Naechster Schritt" never publishes, so nothing went out yet.
+    throw new PackageSelectionError("package page not shown");
+  }
+
+  // The publish button only appears once the page has registered Basis, and
+  // pages differ in what they react to. Try JS first, then real mouse clicks.
+  const runSelection = async (mode: BasicPackageMode): Promise<string> => {
+    const state = String(await controller.webExecute(selectBasicPackageJs(mode)) ?? "");
+    if (state === "missing" || state === "paid") {
+      throw new PackageSelectionError(state);
+    }
+    return state;
+  };
+  const trustedClick = async (by: By, value: string): Promise<void> => {
+    const element = await controller.webProbe(by, value, { timeout: quickDomTimeout });
+    if (element?.mouseClick) {
+      await element.mouseClick();
+    }
+  };
+  // Verified live: a real mouse click on the Basis label after "prepare"
+  // turns "Weiter" into "Anzeige aufgeben". Script clicks are fallbacks.
+  const steps: Array<() => Promise<void>> = [
+    async () => {
+      await runSelection("prepare");
+      await trustedClick(By.CSS_SELECTOR, BASIC_PACKAGE_LABEL_SELECTOR);
+    },
+    async () => {
+      await runSelection("prepare");
+      await runSelection("label-click");
+    },
+    async () => { await runSelection("card"); },
+  ];
+
+  for (const step of steps) {
+    await step();
+    const publishButton = await controller.webProbe(
+      By.XPATH,
+      PACKAGE_PUBLISH_BUTTON_XPATH,
+      { timeout: publishButtonTimeout },
+    );
+    if (publishButton === null) {
+      continue;
+    }
+    // Re-check right before the click: Basis selected, nothing paid.
+    if (await runSelection("check") !== "basic") {
+      continue;
+    }
+    await controller.webSleep(300, 600);
+    await clickElement(publishButton, "Unable to click publish button");
+    return;
+  }
+
+  const layout = String(await controller.webExecute(selectBasicPackageJs("describe")) ?? "");
+  throw new PackageSelectionError(`publish button did not appear; page: ${layout}`);
+}
+
 export async function submitAdForm(
   controller: Pick<
     PublishingFormController,
@@ -209,7 +311,7 @@ export async function submitAdForm(
   ad: Pick<PublishingImagesAd, "images">,
   options: SubmitAdOptions = {},
 ): Promise<number> {
-  await controller.webClick(By.XPATH, SUBMIT_BUTTON_XPATH);
+  await clickSubmitButton(controller, options);
 
   try {
     await handlePostSubmitPrompts(controller, ad, options);

@@ -72,6 +72,45 @@ export function sideEffectDoneMessage(
   return `DONE: Processed ${pluralizedAds(succeeded)}`;
 }
 
+export interface AttemptFailureEvent {
+  adId?: number | null;
+  attempt?: number;
+  errorMessage?: string;
+  errorName?: string;
+  status: string;
+  title: string;
+}
+
+/**
+ * One line per retried or failed attempt, so callers see why an ad failed
+ * instead of only the failure count in the DONE block.
+ */
+export function attemptFailureLines(
+  events: readonly AttemptFailureEvent[],
+): string[] {
+  const lines: string[] = [];
+  for (const event of events) {
+    const reason = [event.errorName, event.errorMessage]
+      .filter((part) => typeof part === "string" && part.trim())
+      .join(": ") || "unknown error";
+    if (event.status === "old-ad-not-deleted") {
+      // The new ad is live; only the cleanup of the old one failed.
+      const oldId = event.adId ? `old ad ${event.adId}` : "old ad";
+      lines.push(
+        `Publish warning: ${event.title}: new ad is live, but ${oldId} was not deleted: ${reason}`,
+      );
+      continue;
+    }
+    if (event.status !== "retry" && event.status !== "failed") {
+      continue;
+    }
+    const label = event.status === "failed" ? "failed" : "retrying";
+    const attempt = event.attempt !== undefined ? ` (attempt ${event.attempt})` : "";
+    lines.push(`Publish ${label}${attempt}: ${event.title}: ${reason}`);
+  }
+  return lines;
+}
+
 export function deleteDoneMessage(deleted: number, processed: number): string {
   return `DONE: Deleted ${deleted} of ${pluralizedAds(processed)}`;
 }
@@ -87,9 +126,11 @@ export function downloadDoneMessage(
   selector: string,
   downloaded: number,
   targetCount: number,
+  failed = 0,
 ): string {
+  const failures = failed > 0 ? ` (${failed} failed)` : "";
   if (selector === "new") {
-    return `DONE: Downloaded ${pluralizedAds(downloaded)}`;
+    return `DONE: Downloaded ${pluralizedAds(downloaded)}${failures}`;
   }
-  return `DONE: Downloaded ${downloaded} of ${pluralizedAds(targetCount)}`;
+  return `DONE: Downloaded ${downloaded} of ${pluralizedAds(targetCount)}${failures}`;
 }

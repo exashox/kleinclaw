@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { glob } from "glob";
 
 export const OPERATIONS = Object.freeze({
   verify: { command: "verify", sideEffect: false },
@@ -16,6 +17,8 @@ export const OPERATIONS = Object.freeze({
 });
 
 const LOCAL_AD_ID_SCOPE_OPERATIONS = new Set(["publish", "update", "delete", "extend"]);
+// Selector runs (due/new/changed/all) that pick ads from the local files.
+const UNSCOPED_LOCAL_AD_OPERATIONS = new Set(["publish", "update"]);
 const ALLOWED_ENV_KEYS = new Set([
   "DBUS_SESSION_BUS_ADDRESS",
   "DISPLAY",
@@ -284,8 +287,12 @@ export function buildKleinanzeigenArgs(operation, params = {}, config = {}) {
   if (adIds && (params.selector !== undefined || params.selectors !== undefined)) {
     throw new Error("adIds cannot be combined with selectors");
   }
-  if (spec.requiresIds && !adIds) {
-    throw new Error("adIds are required for delete");
+  const onlineAdIds = operation === "delete" ? normalizeAdIds(params.onlineAdIds) : undefined;
+  if (onlineAdIds && adIds) {
+    throw new Error("onlineAdIds cannot be combined with adIds");
+  }
+  if (spec.requiresIds && !adIds && !onlineAdIds) {
+    throw new Error("adIds or onlineAdIds are required for delete");
   }
 
   const selectorByOperation = {
@@ -302,6 +309,7 @@ export function buildKleinanzeigenArgs(operation, params = {}, config = {}) {
 
   const ads =
     adIds?.join(",") ??
+    onlineAdIds?.join(",") ??
     (allowedSelectors
       ? (operation === "publish" && params.selectors !== undefined
           ? normalizeSelectorList(params.selectors, allowedSelectors)?.join(",")
@@ -312,6 +320,9 @@ export function buildKleinanzeigenArgs(operation, params = {}, config = {}) {
     args.push(`--ads=${ads}`);
   }
 
+  if (onlineAdIds) {
+    args.push(`--online-ads=${onlineAdIds.join(",")}`);
+  }
   if (operation === "publish" && params.keepOld === true) {
     args.push("--keep-old");
   }
@@ -560,12 +571,15 @@ async function resolveWritableAdDirectory(directory, config = {}) {
     : path.resolve(roots[0], rawDirectory);
   const parent = await nearestExistingParent(candidate);
   const resolvedParent = await realPath(parent);
+  // Rebuild the candidate on the real parent, so short (8.3) or linked paths
+  // compare equal to the real roots.
+  const resolvedCandidate = path.join(resolvedParent, path.relative(parent, candidate));
   const matchingRoot = roots.find((root) => pathIsInside(resolvedParent, root));
-  if (!matchingRoot || !pathIsInside(candidate, matchingRoot)) {
+  if (!matchingRoot || !pathIsInside(resolvedCandidate, matchingRoot)) {
     throw new Error("directory is outside configured adRoots");
   }
 
-  return { directory: candidate, root: matchingRoot };
+  return { directory: resolvedCandidate, root: matchingRoot };
 }
 
 async function resolveAdConfigInDirectory(directory) {
@@ -1063,7 +1077,7 @@ function displayWorkspaceBrowserPath(filePath, baseDir) {
   const resolved = path.resolve(baseDir, filePath);
   const relative = path.relative(baseDir, resolved);
   if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
-    return relative || ".";
+    return relative ? toPosixPath(relative) : ".";
   }
   return `[redacted-path]/${path.basename(resolved)}`;
 }
@@ -1733,10 +1747,15 @@ function buildOperationOutcome({ operation, result, rawText, beforeSnapshots, af
   };
 }
 
+// Agent-facing relative paths always use "/" so they read the same on Windows.
+function toPosixPath(value) {
+  return value.split(path.sep).join("/");
+}
+
 function displayPathForAd(filePath, root) {
   const relative = path.relative(root, filePath);
   return relative && !relative.startsWith("..") && !path.isAbsolute(relative)
-    ? relative
+    ? toPosixPath(relative)
     : path.basename(filePath);
 }
 
@@ -1772,10 +1791,10 @@ async function findAdFiles(root, { maxDepth = 4, maxFiles = 200 } = {}) {
   return found;
 }
 
-async function readConfiguredAdFiles(configPath) {
+async function readConfiguredAdFileEntries(configPath) {
   const resolvedConfigPath = normalizeOptionalString(configPath);
   if (!resolvedConfigPath) {
-    return [];
+    return { configDir: null, entries: [] };
   }
 
   const configDir = path.dirname(resolvedConfigPath);
@@ -1783,10 +1802,10 @@ async function readConfiguredAdFiles(configPath) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const start = lines.findIndex((line) => /^ad_files\s*:/.test(line));
   if (start === -1) {
-    return [];
+    return { configDir, entries: [] };
   }
 
-  const adFiles = [];
+  const entries = [];
   for (let index = start + 1; index < lines.length; index += 1) {
     const line = lines[index];
     if (/^\S/.test(line) && !line.startsWith("#")) {
@@ -1797,13 +1816,46 @@ async function readConfiguredAdFiles(configPath) {
       continue;
     }
     const value = stripYamlScalar(match[1]);
-    if (!value || /[*?[{]/.test(value)) {
-      continue;
+    if (value) {
+      entries.push(value);
     }
-    adFiles.push(path.isAbsolute(value) ? value : path.resolve(configDir, value));
+  }
+  return { configDir, entries };
+}
+
+async function readConfiguredAdFiles(configPath) {
+  const { configDir, entries } = await readConfiguredAdFileEntries(configPath);
+  const adFiles = entries
+    .filter((value) => !/[*?[{]/.test(value))
+    .map((value) => (path.isAbsolute(value) ? value : path.resolve(configDir, value)));
+  return [...new Set(adFiles)];
+}
+
+/**
+ * All local ad files for a selector run without explicit scope: ad.yaml files
+ * under adRoots plus whatever the ad_files patterns of config.yaml match. Without
+ * this, ads named ad.yaml are invisible to miniclaw when the config only has the
+ * default "ad_*" pattern, so "due" never finds anything.
+ */
+async function collectUnscopedAdConfigPaths(config = {}) {
+  if (!normalizeStringArray(config.adRoots, "adRoots", { maxItems: 50 }).length) {
+    return [];
   }
 
-  return [...new Set(adFiles)];
+  const candidates = new Set(await collectAdIdScopeCandidatePaths(config));
+  const { configDir, entries } = await readConfiguredAdFileEntries(config.configPath);
+  for (const pattern of entries.filter((value) => /[*?[{]/.test(value))) {
+    const matches = await glob(pattern.replace(/\\/g, "/"), {
+      cwd: configDir,
+      absolute: true,
+      nodir: true,
+      ignore: ["**/node_modules/**", `**/${KLEINCLAW_DIR}/**`],
+    });
+    for (const match of matches) {
+      candidates.add(await realPath(match));
+    }
+  }
+  return [...candidates].sort();
 }
 
 async function collectAdIdScopeCandidatePaths(config = {}) {
@@ -1834,6 +1886,39 @@ async function collectAdIdScopeCandidatePaths(config = {}) {
   }
 
   return [...candidates].sort();
+}
+
+// onlineAdIds are for listings without a local ad file (old copies, duplicates).
+// An ID that a local ad file still tracks must go through adIds instead, so the
+// current listing can never be deleted by this path.
+async function assertOnlineAdIdsNotTracked(params = {}, config = {}) {
+  const onlineAdIds = normalizeAdIds(params.onlineAdIds);
+  if (!onlineAdIds) {
+    return;
+  }
+  const requested = new Set(onlineAdIds);
+  const tracked = [];
+  for (const adConfigPath of await collectAdIdScopeCandidatePaths(config)) {
+    let text;
+    try {
+      text = await fs.readFile(adConfigPath, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        continue;
+      }
+      throw error;
+    }
+    const id = parseAdOperationState(text, adConfigPath).id;
+    if (id !== null && id !== undefined && requested.has(String(id))) {
+      tracked.push(String(id));
+    }
+  }
+  if (tracked.length) {
+    throw new Error(
+      `onlineAdIds ${[...new Set(tracked)].join(", ")} belong to local ads; ` +
+        "use adIds to delete a tracked listing",
+    );
+  }
 }
 
 async function resolveAdIdScopedAdConfigPaths(operation, params = {}, config = {}) {
@@ -1943,6 +2028,57 @@ async function findTitleLengthCandidates(config = {}, { limit = 65, maxResults =
   return candidates;
 }
 
+// miniclaw's default when ad_defaults has no republication_interval.
+const MINICLAW_DEFAULT_REPUBLICATION_INTERVAL = 7;
+
+async function readDefaultRepublicationInterval(configPath) {
+  const resolvedConfigPath = normalizeOptionalString(configPath);
+  if (!resolvedConfigPath) {
+    return MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+  }
+  let text;
+  try {
+    text = await fs.readFile(resolvedConfigPath, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+    }
+    throw error;
+  }
+  let inDefaults = false;
+  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+    if (/^\S/.test(line) && !line.startsWith("#")) {
+      inDefaults = /^ad_defaults\s*:/.test(line);
+      continue;
+    }
+    const match = inDefaults && /^\s+republication_interval\s*:\s*(.+)$/.exec(line);
+    if (match) {
+      const value = Number(stripYamlScalar(match[1]));
+      return Number.isInteger(value) && value > 0 ? value : MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+    }
+  }
+  return MINICLAW_DEFAULT_REPUBLICATION_INTERVAL;
+}
+
+/**
+ * Same rule as miniclaw's "due" selector: whole days since updated_on (or
+ * created_on) greater than the interval; never published ads count as due.
+ */
+function republicationStatus(summary, defaultInterval, now = new Date()) {
+  const interval = Number.isInteger(summary.republicationInterval) && summary.republicationInterval > 0
+    ? summary.republicationInterval
+    : defaultInterval;
+  const reference = Date.parse(summary.updatedOn ?? summary.createdOn ?? "");
+  const ageDays = Number.isNaN(reference)
+    ? null
+    : Math.floor((now.valueOf() - reference) / (24 * 60 * 60 * 1000));
+  return {
+    effectiveRepublicationInterval: interval,
+    ageDays,
+    dueForRepublication: summary.active !== false && !summary.sold && (ageDays === null || ageDays > interval),
+  };
+}
+
 export async function listKleinanzeigenAds(config = {}, params = {}) {
   const roots = normalizeStringArray(config.adRoots, "adRoots", { maxItems: 50 });
   if (!roots.length) {
@@ -1952,6 +2088,8 @@ export async function listKleinanzeigenAds(config = {}, params = {}) {
   const internalIdQuery = query?.startsWith("#") ? parseInternalIdValue(query.slice(1)) : null;
   const maxResults = normalizePositiveInteger(params.maxResults, 50, 1, 200);
   const resolvedRoots = await Promise.all(roots.map((root) => realPath(root)));
+  const defaultInterval = await readDefaultRepublicationInterval(config.configPath);
+  const now = new Date();
   const ads = [];
   const listResult = async () => ({
     ok: true,
@@ -1964,7 +2102,7 @@ export async function listKleinanzeigenAds(config = {}, params = {}) {
   for (const root of resolvedRoots) {
     for (const adConfigPath of await findAdFiles(root, { maxFiles: maxResults * 4 })) {
       const directory = path.dirname(adConfigPath);
-      const relDir = path.relative(root, directory);
+      const relDir = toPosixPath(path.relative(root, directory));
       const text = await fs.readFile(adConfigPath, "utf8");
       const summary = parseAdSummary(text);
       const haystack = [
@@ -1987,6 +2125,7 @@ export async function listKleinanzeigenAds(config = {}, params = {}) {
         adPath: displayPathForAd(adConfigPath, root),
         relativeDirectory: relDir,
         ...summary,
+        ...republicationStatus(summary, defaultInterval, now),
         ...(negotiation ? { negotiation } : {}),
       });
       if (ads.length >= maxResults) {
@@ -2472,9 +2611,9 @@ export async function listKleinanzeigenImages(params = {}, config = {}) {
       }
       const info = await inspectImageFile(fullPath);
       images.push({
-        file: path.relative(resolvedDirectory, fullPath),
+        file: toPosixPath(path.relative(resolvedDirectory, fullPath)),
         adRootPath: displayPathForAd(fullPath, root),
-        glob: path.relative(resolvedDirectory, fullPath),
+        glob: toPosixPath(path.relative(resolvedDirectory, fullPath)),
         ...info,
       });
     }
@@ -3198,6 +3337,9 @@ export async function getKleinanzeigenStatus(config = {}) {
     cwd: cwd ? "[redacted-path]" : null,
     configFile,
     workspaceMode: normalizeWorkspaceMode(config.workspaceMode),
+    pluginVersion: await readPluginVersion(),
+    runtimeVersion: firstNonEmptyLine(versionText),
+    // Kept for compatibility: the embedded miniclaw runtime version, not the plugin version.
     version: firstNonEmptyLine(versionText),
     commands: commandSupportFromHelp(helpText),
     exitCode: helpResult?.exitCode ?? versionResult.exitCode,
@@ -3207,6 +3349,28 @@ export async function getKleinanzeigenStatus(config = {}) {
     stdout: "",
     stderr: versionResult.error || helpResult?.error ? firstNonEmptyLine(helpText || versionText) : "",
   };
+}
+
+let pluginVersionCache;
+
+/** Version of the installed KleinClaw plugin (package.json, manifest as fallback). */
+async function readPluginVersion() {
+  if (pluginVersionCache !== undefined) {
+    return pluginVersionCache;
+  }
+  pluginVersionCache = null;
+  for (const fileName of ["../package.json", "../openclaw.plugin.json"]) {
+    try {
+      const parsed = JSON.parse(await fs.readFile(new URL(fileName, import.meta.url), "utf8"));
+      if (typeof parsed.version === "string" && parsed.version.trim()) {
+        pluginVersionCache = parsed.version.trim();
+        break;
+      }
+    } catch {
+      // try the next file
+    }
+  }
+  return pluginVersionCache;
 }
 
 const BROWSER_READ_MARKER = "KLEINCLAW_RESULT ";
@@ -3391,6 +3555,85 @@ function assessOffer(offeredPrice, localAd) {
 }
 
 const MESSAGE_ID_RE = /^[A-Za-z0-9:@._+-]{1,200}$/;
+const PAYMENT_DETAILS_PLACEHOLDER = "{bankverbindung}";
+const PAYMENT_DETAILS_PLACEHOLDER_RE = /\{bankverbindung\}/gi;
+
+function ibanChecksumValid(iban) {
+  const rearranged = iban.slice(4) + iban.slice(0, 4);
+  let remainder = 0;
+  for (const char of rearranged) {
+    const digits = /\d/.test(char) ? char : String(char.charCodeAt(0) - 55);
+    for (const digit of digits) {
+      remainder = (remainder * 10 + Number(digit)) % 97;
+    }
+  }
+  return remainder === 1;
+}
+
+/**
+ * The account owner's own bank details from the plugin settings, as the block
+ * that replaces {bankverbindung} in a reply; null when none are configured.
+ */
+export function resolvePaymentDetails(config = {}) {
+  const raw = config.paymentDetails;
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("plugin setting paymentDetails must be an object with accountHolder and iban");
+  }
+  const accountHolder = normalizeOptionalString(raw.accountHolder);
+  if (!accountHolder || accountHolder.length > 70 || /[\r\n]/.test(accountHolder)) {
+    throw new Error("plugin setting paymentDetails.accountHolder must be one line of at most 70 characters");
+  }
+  const iban = String(raw.iban ?? "").replace(/\s+/g, "").toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban) || !ibanChecksumValid(iban)) {
+    throw new Error("plugin setting paymentDetails.iban is not a valid IBAN (check for typos)");
+  }
+  const bic = raw.bic === undefined || raw.bic === null || raw.bic === ""
+    ? null
+    : String(raw.bic).replace(/\s+/g, "").toUpperCase();
+  if (bic !== null && !/^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/.test(bic)) {
+    throw new Error("plugin setting paymentDetails.bic is not a valid BIC");
+  }
+  return {
+    block: [
+      `Kontoinhaber: ${accountHolder}`,
+      `IBAN: ${iban.replace(/(.{4})/g, "$1 ").trim()}`,
+      ...(bic ? [`BIC: ${bic}`] : []),
+    ].join("\n"),
+  };
+}
+
+/** Reply text with the configured bank details in place of {bankverbindung}. */
+function insertPaymentDetails(text, includePaymentDetails, config) {
+  const placeholders = text.match(PAYMENT_DETAILS_PLACEHOLDER_RE)?.length ?? 0;
+  if (!includePaymentDetails) {
+    if (placeholders) {
+      throw new Error(
+        `text contains ${PAYMENT_DETAILS_PLACEHOLDER}; set includePaymentDetails: true to send the bank details`,
+      );
+    }
+    return { text: text.trim(), allowedText: null };
+  }
+  if (placeholders > 1) {
+    throw new Error(`use ${PAYMENT_DETAILS_PLACEHOLDER} only once`);
+  }
+  const details = resolvePaymentDetails(config);
+  if (!details) {
+    throw new Error(
+      "no bank details configured: ask the user to add paymentDetails (accountHolder, iban) " +
+        "to the KleinClaw plugin settings; never type bank details into the text yourself",
+    );
+  }
+  const withPlaceholder = placeholders
+    ? text.trim()
+    : `${text.trim()}\n\n${PAYMENT_DETAILS_PLACEHOLDER}`;
+  return {
+    text: withPlaceholder.replace(PAYMENT_DETAILS_PLACEHOLDER_RE, () => details.block),
+    allowedText: details.block,
+  };
+}
 
 export async function sendKleinanzeigenMessage(params = {}, config = {}) {
   if (params.confirm !== true) {
@@ -3414,6 +3657,7 @@ export async function sendKleinanzeigenMessage(params = {}, config = {}) {
   if (problems.length) {
     throw new Error(`reply not sent: ${problems.join("; ")}`);
   }
+  const reply = insertPaymentDetails(params.text, params.includePaymentDetails === true, config);
   const managed = await managedAdsById(config);
   if (!managed) {
     throw new Error("plugin config must set adRoots before replies can be sent");
@@ -3430,12 +3674,13 @@ export async function sendKleinanzeigenMessage(params = {}, config = {}) {
     (localAd.price !== null && localAd.priceType !== "GIVE_AWAY" ? Math.floor(localAd.price) : null);
   const args = [
     `--conversation=${params.conversationId}`,
-    `--text=${params.text.trim()}`,
+    `--text=${reply.text}`,
     `--after=${params.afterMessageId}`,
     `--ad-id=${adId}`,
   ];
   if (floor !== null) args.push(`--min-price=${floor}`);
   if (params.markRead !== false) args.push("--mark-read");
+  if (reply.allowedText !== null) args.push(`--allow-text=${reply.allowedText}`);
   const result = messageboxOutcome(
     await runBrowserRead("send_message", "send-message", args, config),
   );
@@ -3443,6 +3688,7 @@ export async function sendKleinanzeigenMessage(params = {}, config = {}) {
     ...result,
     minPriceApplied: floor,
     minPriceSource: localAd.minPrice !== null ? "minPrice" : floor !== null ? "asking price" : null,
+    ...(reply.allowedText !== null ? { paymentDetailsIncluded: result.status === "sent" } : {}),
     ...(result.status === "refused" && result.reason === "conversation_moved_on"
       ? { nextActions: ["read the conversation again, then answer the newest messages"] }
       : {}),
@@ -3476,6 +3722,7 @@ const PRESERVED_DRAFT_KEYS = [
   IMAGES_FINGERPRINT_KEY,
   "online_hash",
   "last_synced_on",
+  "previous_ids",
 ];
 const SYNC_CORE_FIELDS = ["title", "description", "category", "price", "price_type"];
 const SYNC_OPTIONAL_FIELDS = [
@@ -4373,6 +4620,23 @@ export async function kleinanzeigenImagePreferences(params = {}, config = {}, { 
 const ONLINE_HASH_KEY = "online_hash";
 const LAST_SYNCED_KEY = "last_synced_on";
 const MAX_SYNC_ADS = 20;
+const DEFAULT_SYNC_ADS = 5;
+// The browser run must stop before the agent harness gives up on the tool
+// call, or the ads that were already read are lost with it.
+const SYNC_RESULT_MARGIN_MS = 60000;
+const MIN_SYNC_PROCESS_TIMEOUT_MS = 30000;
+
+/** Browser time for a read-only sync, kept below the call budget the agent requested. */
+function syncProcessTimeoutMs(params, cliConfig) {
+  const budget = Number.isInteger(params.timeoutMs) && params.timeoutMs > 0 ? params.timeoutMs : null;
+  if (budget === null) {
+    return cliConfig.liveTimeoutMs;
+  }
+  return Math.min(
+    cliConfig.liveTimeoutMs,
+    Math.max(MIN_SYNC_PROCESS_TIMEOUT_MS, budget - SYNC_RESULT_MARGIN_MS),
+  );
+}
 
 function normalizeSyncText(value) {
   return String(value ?? "").replace(/\r\n/g, "\n").replace(/\s+/g, " ").trim();
@@ -4383,7 +4647,7 @@ function syncComparable(field, value, local, builtinCategories) {
     return null;
   }
   if (field === "title") {
-    return normalizeSyncText(value);
+    return normalizeSyncText(String(value).replace(ONLINE_TITLE_LABEL_RE, ""));
   }
   if (field === "description") {
     let text = String(value).trim();
@@ -4427,15 +4691,63 @@ function syncPreview(value) {
   return text.length > 300 ? `${text.slice(0, 297)}...` : text;
 }
 
+// Kleinanzeigen puts a state label in front of the title, e.g. "Gelöscht • Lampe".
+const ONLINE_TITLE_LABEL_RE = /^\s*(Gelöscht|Reserviert|Verkauft)\s*[•·-]\s*/i;
+
+function onlineTitleLabel(title) {
+  const match = ONLINE_TITLE_LABEL_RE.exec(String(title ?? ""));
+  return match ? match[1].toLowerCase() : null;
+}
+
+/** Category IDs match when one is a more specific form of the other ("210/223" vs "210/223/x"). */
+function sameCategory(left, right) {
+  if (left === null || right === null) {
+    return left === right;
+  }
+  const leftParts = String(left).split("/");
+  const rightParts = String(right).split("/");
+  const common = Math.min(leftParts.length, rightParts.length);
+  return common >= 2 && leftParts.slice(0, common).join("/") === rightParts.slice(0, common).join("/");
+}
+
+/**
+ * True when the downloaded value says "could not be read" rather than a real
+ * online value. Such fields are not compared, so a page layout change never
+ * shows up as an online edit.
+ */
+function onlineValueUnknown(field, online) {
+  const value = online[field];
+  if (value === undefined || value === null || value === "") {
+    return !SYNC_CORE_FIELDS.includes(field);
+  }
+  if (["shipping_type", "shipping_costs", "shipping_options"].includes(field)) {
+    return online.shipping_type === "NOT_APPLICABLE";
+  }
+  return false;
+}
+
 function compareWithOnline(local, online, builtinCategories) {
   const differences = [];
   for (const field of SYNC_FIELDS) {
     if (!SYNC_CORE_FIELDS.includes(field) && local[field] === undefined) {
       continue; // Not set locally: config defaults apply, no meaningful comparison.
     }
+    if (onlineValueUnknown(field, online)) {
+      continue;
+    }
+    if (
+      field === "shipping_costs" &&
+      Array.isArray(local.shipping_options) &&
+      local.shipping_options.length > 0
+    ) {
+      // With carriers (DHL, Hermes) Kleinanzeigen sets the price; the local
+      // shipping_costs is not used on publish, and the page shows "ab <cheapest>".
+      continue;
+    }
     const localValue = syncComparable(field, local[field], local, builtinCategories);
     const onlineValue = syncComparable(field, online[field], local, builtinCategories);
-    if (JSON.stringify(localValue) !== JSON.stringify(onlineValue)) {
+    if (field === "category" ? !sameCategory(localValue, onlineValue)
+      : JSON.stringify(localValue) !== JSON.stringify(onlineValue)) {
       differences.push({
         field,
         local: syncPreview(local[field]),
@@ -4476,7 +4788,70 @@ async function findDownloadedAdFiles(directory, depth = 0) {
 }
 
 /** Downloads live ads into a temporary folder next to the miniclaw config. */
-async function downloadOnlineAds(adIds, cliConfig) {
+// The structure holds element paths and short label texts of the ad page only.
+function parsePageStructure(text) {
+  const raw = String(text ?? "").trim();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { raw: raw.slice(0, 3000) };
+  }
+}
+
+const PAGE_DIAGNOSTICS_KEEP = 5;
+
+// The full structure is too large for a tool result; it goes to a file next to
+// the miniclaw config, and the result names the file and the missing parts.
+async function savePageDiagnostics(pageStructureById, cliConfig, now = new Date()) {
+  if (!pageStructureById.size) {
+    return null;
+  }
+  const directory = path.join(path.dirname(cliConfig.configPath), ".kleinclaw", "diagnostics");
+  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+  const name = `page-structure-${now.toISOString().replace(/[:.]/g, "-")}.json`;
+  const file = path.join(directory, name);
+  await fs.writeFile(
+    file,
+    `${JSON.stringify(Object.fromEntries(pageStructureById), null, 2)}\n`,
+    { encoding: "utf8", mode: 0o600 },
+  );
+  const old = (await fs.readdir(directory))
+    .filter((entry) => /^page-structure-.*\.json$/.test(entry))
+    .sort()
+    .slice(0, -PAGE_DIAGNOSTICS_KEEP);
+  await Promise.all(old.map((entry) => fs.rm(path.join(directory, entry), { force: true })));
+  return {
+    file,
+    relativeToConfig: path.posix.join(".kleinclaw", "diagnostics", name),
+    missing: Object.fromEntries(
+      [...pageStructureById].map(([id, entry]) => [id, Array.isArray(entry?.missing) ? entry.missing : []]),
+    ),
+  };
+}
+
+function pageDiagnosticsField(download) {
+  return download.pageDiagnostics ? { pageDiagnostics: download.pageDiagnostics } : {};
+}
+
+async function readPageStructureFiles(directory, pageStructureById) {
+  let entries = [];
+  try {
+    entries = await fs.readdir(directory);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const match = /^page-structure-(\d+)\.json$/.exec(entry);
+    if (match) {
+      pageStructureById.set(
+        match[1],
+        parsePageStructure(await fs.readFile(path.join(directory, entry), "utf8").catch(() => "")),
+      );
+    }
+  }
+}
+
+async function downloadOnlineAds(adIds, cliConfig, { timeoutMs = cliConfig.liveTimeoutMs } = {}) {
   const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const downloadDir = path.join(path.dirname(cliConfig.configPath), `.kleinclaw-sync-${suffix}`);
   await fs.mkdir(downloadDir, { recursive: true, mode: 0o700 });
@@ -4488,13 +4863,15 @@ async function downloadOnlineAds(adIds, cliConfig) {
       cliConfig,
     );
     args.push(`--download-dir=${downloadDir}`);
+    const structureDir = path.join(downloadDir, ".page-structure");
     const result = await runRuntimeProcess(cliConfig.runtime, args, {
       cwd: cliConfig.cwd,
-      timeoutMs: cliConfig.liveTimeoutMs,
+      timeoutMs,
       maxBufferChars: cliConfig.maxOutputChars,
-      env: buildChildEnv(),
+      env: { ...buildChildEnv(), MINICLAW_PAGE_STRUCTURE_DIR: structureDir },
       commandRunner: cliConfig.commandRunner,
     });
+    // After a timeout the folder still holds every ad that was read completely.
     const hashing = await loadMiniclawHashing();
     const onlineById = new Map();
     for (const file of await findDownloadedAdFiles(downloadDir)) {
@@ -4504,7 +4881,18 @@ async function downloadOnlineAds(adIds, cliConfig) {
         onlineById.set(id, { file, data });
       }
     }
-    return { downloadDir, result, onlineById, hashing, cleanup };
+    const failedById = new Map();
+    const rawText = [result.stdout, result.stderr].filter(Boolean).join("\n");
+    for (const match of rawText.matchAll(/Failed to download ad (\d+): (.*)/g)) {
+      failedById.set(match[1], match[2].trim());
+    }
+    const pageStructureById = new Map();
+    for (const match of rawText.matchAll(/Page structure for ad (\d+): (.*)/g)) {
+      pageStructureById.set(match[1], parsePageStructure(match[2]));
+    }
+    await readPageStructureFiles(structureDir, pageStructureById);
+    const pageDiagnostics = await savePageDiagnostics(pageStructureById, cliConfig).catch(() => null);
+    return { downloadDir, result, onlineById, failedById, pageDiagnostics, hashing, cleanup };
   } catch (error) {
     await cleanup();
     throw error;
@@ -4518,6 +4906,9 @@ async function assessAgainstOnline(adConfigPath, onlineEntry, { hashing, builtin
   const differences = compareWithOnline(local, online, builtinCategories);
   const localImages = await resolveAdImageFiles(adConfigPath, summary.imageGlobs).catch(() => []);
   const onlineImages = Array.isArray(online.images) ? online.images.map(String) : [];
+  // An ad without any image online is far more likely an unreadable gallery
+  // than a real edit; never treat it as "the user removed all images".
+  const onlineImagesUnknown = onlineImages.length === 0 && localImages.length > 0;
   const storedContentHash = typeof local.content_hash === "string" ? local.content_hash : "";
   return {
     local,
@@ -4526,7 +4917,9 @@ async function assessAgainstOnline(adConfigPath, onlineEntry, { hashing, builtin
     differences,
     localImages,
     onlineImages,
-    imageCountDiffers: localImages.length !== onlineImages.length,
+    onlineImagesUnknown,
+    onlineLabel: onlineTitleLabel(online.title),
+    imageCountDiffers: !onlineImagesUnknown && localImages.length !== onlineImages.length,
     localChanged: !storedContentHash || hashing.contentHashForAd(local) !== storedContentHash,
     onlineHash: onlineStateHash(online, local, builtinCategories),
     storedOnlineHash: typeof local[ONLINE_HASH_KEY] === "string" ? local[ONLINE_HASH_KEY] : null,
@@ -4544,8 +4937,23 @@ async function applyOnlineVersion(adConfigPath, assessment, onlineEntry, { field
     ) {
       continue;
     }
-    text = replaceTopLevelYamlEntry(text, field, yamlLinesForEntry(field, assessment.online[field]));
+    const value = field === "title"
+      ? String(assessment.online.title).replace(ONLINE_TITLE_LABEL_RE, "")
+      : assessment.online[field];
+    text = replaceTopLevelYamlEntry(text, field, yamlLinesForEntry(field, value));
     applied.push(field);
+  }
+  // A new shipping type needs its price and carriers too; they are not
+  // compared on their own when the local ad never had them.
+  if (applied.includes("shipping_type") && assessment.online.shipping_type === "SHIPPING") {
+    for (const companion of ["shipping_costs", "shipping_options"]) {
+      const value = assessment.online[companion];
+      if (applied.includes(companion) || value === undefined || value === null) {
+        continue;
+      }
+      text = replaceTopLevelYamlEntry(text, companion, yamlLinesForEntry(companion, value));
+      applied.push(companion);
+    }
   }
   const importedImages = [];
   if (images && assessment.onlineImages.length) {
@@ -4630,7 +5038,10 @@ function downloadFailurePayload(base, download, config, cliConfig) {
     timedOut: result.timedOut,
     needsUserAction: userAction.needsUserAction,
     ...(userAction.needsUserAction ? { userActionHint: userAction.userActionHint } : {}),
-    message: "nothing could be downloaded; the ads may be offline or deleted, or the login failed",
+    message: result.timedOut
+      ? "the browser run hit its time limit before any ad was read; check the login in the " +
+        "browser or sync fewer ads (maxAds)"
+      : "nothing could be downloaded; the ads may be offline or deleted, or the login failed",
     stdout: sanitizeText(result.stdout, redactions, 2000),
     stderr: sanitizeText(result.stderr, redactions, 2000),
   };
@@ -4661,7 +5072,9 @@ export async function syncCheckKleinanzeigenAd(params = {}, config = {}, { now =
 
   const cliConfig = resolveCliConfig(config);
   await assertConfiguredFiles(cliConfig);
-  const download = await downloadOnlineAds([summary.id], cliConfig);
+  const download = await downloadOnlineAds([summary.id], cliConfig, {
+    timeoutMs: syncProcessTimeoutMs(params, cliConfig),
+  });
   try {
     const base = {
       operation: "sync_check",
@@ -4669,6 +5082,7 @@ export async function syncCheckKleinanzeigenAd(params = {}, config = {}, { now =
       internalId: summary.internalId,
       kleinanzeigenId: summary.id,
       title: summary.title,
+      ...pageDiagnosticsField(download),
     };
     const onlineEntry = download.onlineById.get(String(summary.id));
     if (!onlineEntry) {
@@ -4676,6 +5090,21 @@ export async function syncCheckKleinanzeigenAd(params = {}, config = {}, { now =
     }
     const context = { hashing: download.hashing, builtinCategories: await loadBuiltinCategories() };
     const assessment = await assessAgainstOnline(adConfigPath, onlineEntry, context);
+    if (assessment.onlineLabel === "gelöscht" || assessment.onlineLabel === "verkauft") {
+      return {
+        ok: true,
+        ...base,
+        status: assessment.onlineLabel === "gelöscht" ? "deleted_online" : "sold_online",
+        applied: [],
+        changed: false,
+        nextActions: [
+          "the ad page marks the ad as deleted or sold; nothing was taken over. " +
+            "Kleinanzeigen shows a sold ad as 'Gelöscht' too. Ask the user whether the item " +
+            "was sold; if yes, mark it sold locally with kleinanzeigen_set_ad_fields (sold: true)",
+        ],
+        ...localSuccessProcessFields(),
+      };
+    }
     const outcome = await applyOnlineVersion(adConfigPath, assessment, onlineEntry, {
       fields: apply,
       images: applyImages,
@@ -4700,8 +5129,10 @@ export async function syncCheckKleinanzeigenAd(params = {}, config = {}, { now =
         local: assessment.localImages.length,
         online: assessment.onlineImages.length,
         countDiffers: assessment.imageCountDiffers,
+        ...(assessment.onlineImagesUnknown ? { onlineUnreadable: true } : {}),
         note: "online images are re-encoded by Kleinanzeigen, so only the count is compared",
       },
+      ...(assessment.onlineLabel ? { onlineLabel: assessment.onlineLabel } : {}),
       applied: outcome.applied,
       importedImages: outcome.importedImages,
       changed: outcome.changed,
@@ -4723,12 +5154,279 @@ export async function syncCheckKleinanzeigenAd(params = {}, config = {}, { now =
   }
 }
 
+// Images of another online listing (e.g. the old copy before a republish), in
+// their online order. Only one reference set is kept at a time.
+const REFERENCE_IMAGES_DIR = path.join(".kleinclaw", "reference-images");
+
+export async function referenceImagesKleinanzeigenAd(params = {}, config = {}) {
+  if (params.confirm !== true) {
+    throw new Error("confirm must be true before opening the live browser for reference images");
+  }
+  const referenceAdId = String(params.referenceAdId ?? "").trim();
+  if (!/^\d{5,}$/.test(referenceAdId)) {
+    throw new Error("referenceAdId must be a numeric Kleinanzeigen ad ID");
+  }
+  const adConfigPath = await resolveSingleAdConfig(params, config);
+  if (!isYamlAdFile(adConfigPath)) {
+    throw new Error("reference_images currently supports only YAML ad configs");
+  }
+  const roots = await configuredAdRoots(config);
+  const root = roots.find((entry) => pathIsInside(adConfigPath, entry)) ?? path.dirname(adConfigPath);
+  const summary = parseAdSummary(await fs.readFile(adConfigPath, "utf8"));
+  const adDir = path.dirname(adConfigPath);
+
+  const cliConfig = resolveCliConfig(config);
+  await assertConfiguredFiles(cliConfig);
+  const configDir = path.dirname(cliConfig.configPath);
+  const download = await downloadOnlineAds([referenceAdId], cliConfig, {
+    timeoutMs: syncProcessTimeoutMs(params, cliConfig),
+  });
+  try {
+    const base = {
+      operation: "reference_images",
+      adPath: displayPathForAd(adConfigPath, root),
+      internalId: summary.internalId,
+      kleinanzeigenId: summary.id,
+      title: summary.title,
+      referenceAdId,
+      ...pageDiagnosticsField(download),
+    };
+    const onlineEntry = download.onlineById.get(referenceAdId);
+    if (!onlineEntry) {
+      return downloadFailurePayload(base, download, config, cliConfig);
+    }
+    const downloadedDir = path.dirname(onlineEntry.file);
+    const onlineImages = Array.isArray(onlineEntry.data.images)
+      ? onlineEntry.data.images.map(String)
+      : [];
+    const targetDir = path.join(configDir, REFERENCE_IMAGES_DIR);
+    await fs.rm(targetDir, { recursive: true, force: true });
+    await fs.mkdir(targetDir, { recursive: true, mode: 0o700 });
+    const referenceImages = [];
+    for (const image of onlineImages) {
+      const source = path.resolve(downloadedDir, image);
+      if (!pathIsInside(source, downloadedDir)) {
+        continue;
+      }
+      const position = referenceImages.length + 1;
+      const name = `${referenceAdId}-${String(position).padStart(2, "0")}` +
+        (path.extname(source).toLowerCase() || ".jpg");
+      await fs.copyFile(source, path.join(targetDir, name));
+      referenceImages.push({
+        position,
+        path: path.join(targetDir, name),
+        relativeToConfig: path.posix.join(".kleinclaw", "reference-images", name),
+      });
+    }
+    const localImages = (await resolveAdImageFiles(adConfigPath, summary.imageGlobs).catch(() => []))
+      .map((file, index) => ({
+        position: index + 1,
+        file: path.relative(adDir, file).split(path.sep).join("/"),
+        path: file,
+      }));
+    return {
+      ok: true,
+      ...base,
+      referenceTitle: typeof onlineEntry.data.title === "string" ? onlineEntry.data.title : null,
+      referenceImages,
+      localImages,
+      note: "online images are re-encoded by Kleinanzeigen; match them to local photos by " +
+        "looking at them, not by file content",
+      nextActions: referenceImages.length
+        ? [
+            "look at referenceImages and localImages and match each reference image to the " +
+              "local photo that shows the same picture",
+            "call kleinanzeigen_set_ad_images for this ad with the local files in reference " +
+              "order (orderSource: \"user\" when this order was the user's own)",
+            "show the user the new order; after approval run kleinanzeigen_update scoped to " +
+              "this ad with selector \"changed\" (keeps the Kleinanzeigen ID, free)",
+          ]
+        : ["the reference listing has no readable images; ask the user for the order"],
+      ...localSuccessProcessFields(),
+    };
+  } finally {
+    await download.cleanup();
+  }
+}
+
+const MAX_ONLINE_ONLY_REPORTED = 50;
+
+function countStatuses(results) {
+  return results.reduce((total, entry) => {
+    total[entry.status] = (total[entry.status] ?? 0) + 1;
+    return total;
+  }, {});
+}
+
+/** Title for matching an ad across a republication: no state label, case, or spacing. */
+function titleKey(title) {
+  return String(title ?? "")
+    .replace(ONLINE_TITLE_LABEL_RE, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** The account's ads from "Meine Anzeigen"; available only when the list was read completely. */
+async function readOwnAdsOverview(config) {
+  let result;
+  try {
+    result = await runBrowserRead("own_ads", "own-ads", [], config);
+  } catch (error) {
+    return { available: false, reason: `overview not readable: ${error?.message ?? String(error)}` };
+  }
+  if (result.ok && result.status === "ok" && Array.isArray(result.ads)) {
+    return {
+      available: true,
+      ads: result.ads
+        .filter((ad) => ad && /^\d{6,15}$/.test(String(ad.id ?? "")))
+        .map((ad) => ({
+          id: String(ad.id),
+          title: String(ad.title ?? ""),
+          state: typeof ad.state === "string" ? ad.state.toLowerCase() : null,
+        })),
+    };
+  }
+  return {
+    available: false,
+    reason: result.ok && result.status === "not_logged_in"
+      ? "the browser is not logged in to Kleinanzeigen"
+      : result.timedOut
+        ? "reading \"Meine Anzeigen\" timed out"
+        : "\"Meine Anzeigen\" could not be read completely",
+  };
+}
+
+/**
+ * Stage 1 of the sync: match local ads with "Meine Anzeigen". Ads listed
+ * under their ID go on to the detail check; an ad whose ID is gone but whose
+ * title matches exactly one unclaimed online ad was republished and gets
+ * that ID (written unless dryRun); the rest is missing online.
+ */
+async function reconcileWithOwnAds(candidates, config, { dryRun, scoped }) {
+  const overview = await readOwnAdsOverview(config);
+  if (!overview.available) {
+    return { ...overview, results: [], present: candidates, onlineOnly: [], onlineCount: null };
+  }
+  const roots = await configuredAdRoots(config);
+  const byId = new Map(overview.ads.map((ad) => [ad.id, ad]));
+  const claimed = new Set(
+    (await collectLocalAds(config))
+      .map((ad) => (ad.summary.id ? String(ad.summary.id) : null))
+      .filter(Boolean),
+  );
+  const results = [];
+  const relinked = [];
+  const flagged = [];
+  const unchanged = [];
+  for (const ad of candidates) {
+    const listed = byId.get(String(ad.summary.id));
+    if (listed) {
+      const entry = { ...ad, onlineState: listed.state };
+      const attention = titleKey(listed.title) !== titleKey(ad.summary.title) ||
+        (listed.state !== null && listed.state !== "active");
+      (attention ? flagged : unchanged).push(entry);
+      continue;
+    }
+    const key = titleKey(ad.summary.title);
+    const matches = key
+      ? overview.ads.filter((online) => titleKey(online.title) === key && !claimed.has(online.id))
+      : [];
+    const reference = {
+      internalId: ad.summary.internalId,
+      kleinanzeigenId: ad.summary.id,
+      title: ad.summary.title,
+      adDirectory: displayPathForAd(
+        path.dirname(ad.adConfigPath),
+        roots.find((root) => pathIsInside(ad.adConfigPath, root)) ?? ad.root,
+      ),
+    };
+    if (matches.length === 1) {
+      const newId = matches[0].id;
+      claimed.add(newId);
+      if (!dryRun) {
+        const text = await fs.readFile(ad.adConfigPath, "utf8");
+        await fs.writeFile(ad.adConfigPath, setYamlTopLevelScalar(text, "id", newId), "utf8");
+      }
+      relinked.push({
+        ...ad,
+        summary: { ...ad.summary, id: newId },
+        relinkedFrom: String(ad.summary.id),
+        onlineState: matches[0].state,
+      });
+      continue;
+    }
+    results.push({
+      ...reference,
+      status: matches.length ? "ambiguous_online" : "missing_online",
+      ...(matches.length
+        ? { onlineCandidates: matches.slice(0, 5).map((online) => ({ kleinanzeigenId: online.id, state: online.state })) }
+        : {}),
+    });
+  }
+  const onlineOnly = scoped
+    ? []
+    : overview.ads
+      .filter((online) => !claimed.has(online.id))
+      .slice(0, MAX_ONLINE_ONLY_REPORTED)
+      .map((online) => ({ kleinanzeigenId: online.id, title: online.title.slice(0, 200), state: online.state }));
+  return {
+    available: true,
+    results,
+    // Republished and conspicuous ads get their detail check first.
+    present: [...relinked, ...flagged, ...unchanged],
+    onlineOnly,
+    onlineCount: overview.ads.length,
+  };
+}
+
+function syncOverviewNextActions(counts, overview, results = []) {
+  const nextActions = [];
+  if (overview && !overview.available) {
+    nextActions.push(
+      `"Meine Anzeigen" was not available (${overview.reason}); ads were checked one by one ` +
+        "as before, so not_found_online may also mean a stale ID",
+    );
+  }
+  const relinks = results.filter((entry) => entry.idRelinked);
+  if (relinks.some((entry) => entry.idRelinked === "relinked")) {
+    nextActions.push(
+      "relinked ads were republished on Kleinanzeigen under a new ID; the new ID is saved in " +
+        "ad.yaml (previousKleinanzeigenId shows the old one). Tell the user",
+    );
+  }
+  if (relinks.some((entry) => entry.idRelinked === "would_relink")) {
+    nextActions.push("dry run: run again without dryRun to save the new IDs of republished ads");
+  }
+  if (counts.missing_online) {
+    nextActions.push(
+      "missing_online ads are not in \"Meine Anzeigen\" under their ID or title (deleted, sold, " +
+        "or expired). Ask the user what happened; do not republish, delete, or mark them sold " +
+        "on your own",
+    );
+  }
+  if (counts.ambiguous_online) {
+    nextActions.push(
+      "ambiguous_online: several online ads have this title; ask the user which " +
+        "onlineCandidates ID belongs to the local ad",
+    );
+  }
+  if (overview?.onlineOnly?.length) {
+    nextActions.push(
+      "overview.onlineOnly lists online ads without a local ad; mention them to the user, " +
+        "kleinanzeigen_download can fetch them",
+    );
+  }
+  return nextActions;
+}
+
 export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new Date() } = {}) {
   if (params.confirm !== true) {
     throw new Error("confirm must be true before opening the live browser for a sync");
   }
   const dryRun = normalizeBoolean(params.dryRun, "dryRun") ?? false;
-  const maxAds = normalizePositiveInteger(params.maxAds, MAX_SYNC_ADS, 1, MAX_SYNC_ADS);
+  // Five ads fit well into the 10-minute budget an agent harness grants a tool call.
+  const maxAds = normalizePositiveInteger(params.maxAds, DEFAULT_SYNC_ADS, 1, MAX_SYNC_ADS);
   const internalIds = normalizeInternalIds(params.internalIds, { maxItems: MAX_SYNC_ADS });
   const roots = await configuredAdRoots(config);
 
@@ -4759,26 +5457,67 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
   candidates.sort((left, right) =>
     (left.summary.lastSyncedOn ?? "").localeCompare(right.summary.lastSyncedOn ?? ""),
   );
+  const cliConfig = candidates.length ? resolveCliConfig(config) : null;
+  if (cliConfig) {
+    await assertConfiguredFiles(cliConfig);
+  }
+
+  // Stage 1: "Meine Anzeigen" says in one read which ads are online, fixes
+  // stale IDs, and finds ads that exist only online.
+  const overview = candidates.length
+    ? await reconcileWithOwnAds(candidates, config, { dryRun, scoped: internalIds.length > 0 })
+    : null;
+  const overviewResults = overview?.results ?? [];
+  if (overview?.available) {
+    candidates = overview.present;
+  }
+
   const selected = candidates.slice(0, maxAds);
   const base = {
     operation: "sync",
     dryRun,
     remaining: candidates.length - selected.length,
     skipped,
+    overview: overview
+      ? {
+        available: overview.available,
+        ...(overview.available
+          ? { onlineAds: overview.onlineCount, onlineOnly: overview.onlineOnly }
+          : { reason: overview.reason }),
+      }
+      : { available: false, reason: "nothing to check" },
   };
   if (!selected.length) {
-    return { ok: true, ...base, checked: 0, results: [], counts: {}, ...localSuccessProcessFields() };
+    return {
+      ok: true,
+      ...base,
+      checked: 0,
+      results: overviewResults,
+      counts: countStatuses(overviewResults),
+      nextActions: syncOverviewNextActions(countStatuses(overviewResults), overview),
+      ...localSuccessProcessFields(),
+    };
   }
 
-  const cliConfig = resolveCliConfig(config);
-  await assertConfiguredFiles(cliConfig);
-  const download = await downloadOnlineAds(selected.map((ad) => ad.summary.id), cliConfig);
+  const download = await downloadOnlineAds(selected.map((ad) => ad.summary.id), cliConfig, {
+    timeoutMs: syncProcessTimeoutMs(params, cliConfig),
+  });
+  const timedOut = download.result.timedOut === true;
+  // A run that ended early (timeout, lost browser connection, crash) did not
+  // reach every ad; a missing ad then says nothing about the ad online.
+  const endedEarly = timedOut || download.result.ok !== true;
   try {
-    if (download.onlineById.size === 0) {
-      return downloadFailurePayload(base, download, config, cliConfig);
+    if (download.onlineById.size === 0 && download.failedById.size === 0) {
+      return {
+        ...downloadFailurePayload(base, download, config, cliConfig),
+        results: overviewResults,
+        counts: countStatuses(overviewResults),
+        nextActions: syncOverviewNextActions(countStatuses(overviewResults), overview, overviewResults),
+      };
     }
     const context = { hashing: download.hashing, builtinCategories: await loadBuiltinCategories() };
-    const results = [];
+    const redactions = buildRedactions({ ...config, ...cliConfig });
+    const results = [...overviewResults];
     for (const ad of selected) {
       const reference = {
         internalId: ad.summary.internalId,
@@ -4788,14 +5527,45 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
           path.dirname(ad.adConfigPath),
           roots.find((root) => pathIsInside(ad.adConfigPath, root)) ?? ad.root,
         ),
+        ...(ad.onlineState ? { onlineState: ad.onlineState } : {}),
+        ...(ad.relinkedFrom
+          ? { previousKleinanzeigenId: ad.relinkedFrom, idRelinked: dryRun ? "would_relink" : "relinked" }
+          : {}),
       };
       const onlineEntry = download.onlineById.get(String(ad.summary.id));
+      const failure = download.failedById.get(String(ad.summary.id));
+      if (!onlineEntry && failure !== undefined) {
+        results.push({
+          ...reference,
+          status: "download_failed",
+          error: sanitizeText(failure, redactions, 300),
+        });
+        continue;
+      }
       if (!onlineEntry) {
-        results.push({ ...reference, status: "not_found_online" });
+        // After an early end, a missing ad was most likely not reached yet.
+        if (endedEarly) {
+          results.push({ ...reference, status: "not_checked" });
+        } else if (overview?.available) {
+          // Listed in "Meine Anzeigen", so it exists; only its page was not read.
+          results.push({ ...reference, status: "download_failed", error: "ad page not found, but the ad is listed online" });
+        } else {
+          results.push({ ...reference, status: "not_found_online" });
+        }
         continue;
       }
       const assessment = await assessAgainstOnline(ad.adConfigPath, onlineEntry, context);
       const differs = assessment.differences.length > 0 || assessment.imageCountDiffers;
+      const unreadable = assessment.onlineImagesUnknown ? { onlineImagesUnreadable: true } : {};
+      if (assessment.onlineLabel === "gelöscht" || assessment.onlineLabel === "verkauft") {
+        // Nothing is taken over from a page that marks the ad as gone.
+        results.push({
+          ...reference,
+          status: assessment.onlineLabel === "gelöscht" ? "deleted_online" : "sold_online",
+          onlineTitle: sanitizeText(String(assessment.online.title ?? ""), redactions, 200),
+        });
+        continue;
+      }
       let status;
       if (!differs) {
         status = "in_sync";
@@ -4810,6 +5580,8 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
       const entry = {
         ...reference,
         status,
+        ...(assessment.onlineLabel === "reserviert" ? { reserved: true } : {}),
+        ...unreadable,
         ...(differs ? { differences: assessment.differences } : {}),
         ...(assessment.imageCountDiffers
           ? { images: { local: assessment.localImages.length, online: assessment.onlineImages.length } }
@@ -4839,11 +5611,8 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
       results.push(entry);
     }
 
-    const counts = results.reduce((total, entry) => {
-      total[entry.status] = (total[entry.status] ?? 0) + 1;
-      return total;
-    }, {});
-    const nextActions = [];
+    const counts = countStatuses(results);
+    const nextActions = syncOverviewNextActions(counts, overview, results);
     if (counts.pulled) {
       nextActions.push("tell the user which online changes were taken over locally");
     }
@@ -4859,22 +5628,62 @@ export async function syncKleinanzeigenAds(params = {}, config = {}, { now = new
           "use kleinanzeigen_sync_check with apply for the online side",
       );
     }
+    if (counts.download_failed) {
+      nextActions.push(
+        "download_failed ads could not be read from Kleinanzeigen (page layout or network); " +
+          "report the error, they are retried by the next sync",
+      );
+    }
     if (counts.not_found_online) {
       nextActions.push(
         "not_found_online ads may be deleted, expired or paused; ask the user before changing them",
       );
     }
+    if (counts.deleted_online || counts.sold_online) {
+      nextActions.push(
+        "deleted_online / sold_online: the ad page in the logged-in browser marks the ad as " +
+          "deleted or sold; nothing was taken over. Kleinanzeigen shows a sold ad as " +
+          "'Gelöscht' too. Ask the user whether the item was sold; if yes, mark it sold " +
+          "locally with kleinanzeigen_set_ad_fields (sold: true) so the sync skips it. " +
+          "Do not delete or republish on your own",
+      );
+    }
+    if (results.some((entry) => entry.onlineImagesUnreadable)) {
+      nextActions.push(
+        "onlineImagesUnreadable: the gallery could not be read, so images were not compared",
+      );
+    }
+    if (counts.not_checked) {
+      nextActions.push(
+        timedOut
+          ? "the browser run hit its time limit; not_checked ads were not read. " +
+              "Report the partial result and offer a new sync with a smaller maxAds"
+          : "the browser run ended early (browser connection lost or browser restarted); " +
+              "not_checked ads were not read and say nothing about the ad online. Check " +
+              "kleinanzeigen_browser_status, then run the sync again",
+      );
+    }
     if (base.remaining > 0) {
       nextActions.push(`${base.remaining} more ads are due; the next sync continues with them`);
+    }
+    const diagnostics = pageDiagnosticsField(download);
+    if (diagnostics.pageDiagnostics) {
+      nextActions.push(
+        "pageDiagnostics: some parts of the ad page could not be read; the page structure " +
+          "is saved in pageDiagnostics.file. Name that file to the user; do not print its content",
+      );
     }
 
     return {
       ok: true,
       ...base,
-      checked: results.length,
+      checked: results.length - (counts.not_checked ?? 0),
+      ...(timedOut ? { timedOut: true } : {}),
+      ...(endedEarly ? { partial: true } : {}),
       counts,
       results,
       nextActions,
+      ...diagnostics,
       ...localSuccessProcessFields(),
     };
   } finally {
@@ -5174,6 +5983,9 @@ export async function runKleinanzeigenOperation(operation, requestParams = {}, c
   await assertConfiguredFiles(baseCliConfig);
   requireConfirmed(operation, requestParams);
   const params = await withKleinanzeigenIdsFromInternalIds(operation, requestParams, config);
+  if (operation === "delete") {
+    await assertOnlineAdIdsNotTracked(params, { ...config, configPath: baseCliConfig.configPath });
+  }
   const requestedScopedAdConfigPaths = await resolveScopedAdConfigPaths(params, config);
   const adIdScopedAdConfigPaths = requestedScopedAdConfigPaths.length
     ? []
@@ -5198,16 +6010,25 @@ export async function runKleinanzeigenOperation(operation, requestParams = {}, c
       });
     }
   }
+  const unscopedAdConfigPaths =
+    scopedAdConfigPaths.length === 0
+      && UNSCOPED_LOCAL_AD_OPERATIONS.has(operation)
+      && !normalizeAdIds(params.adIds)
+      ? await collectUnscopedAdConfigPaths({ ...config, configPath: baseCliConfig.configPath })
+      : [];
+  const adFileOverrides = scopedAdConfigPaths.length > 0
+    ? scopedAdConfigPaths
+    : unscopedAdConfigPaths;
   const snapshotPaths =
-    scopedAdConfigPaths.length > 0
-      ? scopedAdConfigPaths
+    adFileOverrides.length > 0
+      ? adFileOverrides
       : await readConfiguredAdFiles(baseCliConfig.configPath);
   const imageChanges = ["publish", "update"].includes(operation) && params.fillOnly !== true
     ? await refreshImageFingerprints(snapshotPaths, config)
     : [];
   const beforeSnapshots = await readAdOperationSnapshots(snapshotPaths, config);
-  const cliConfig = scopedAdConfigPaths.length > 0
-    ? { ...baseCliConfig, adFileOverrides: scopedAdConfigPaths }
+  const cliConfig = adFileOverrides.length > 0
+    ? { ...baseCliConfig, adFileOverrides }
     : baseCliConfig;
   await assertConfiguredFiles(cliConfig);
   let args;

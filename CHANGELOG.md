@@ -1,5 +1,272 @@
 # Changelog
 
+## 0.5.26 - 2026-12-20
+
+- update: after "Anzeige speichern" Kleinanzeigen now offers a paid
+  "Top-Anzeige" dialog. KleinClaw takes the free way out ("Ohne Top-Anzeige
+  weiter"; any "Ohne … weiter" button) instead of waiting until the update
+  is reported as uncertain
+
+## 0.5.25 - 2026-12-20
+
+- the browser session closes tabs that do not answer within 8 seconds (a hung
+  renderer after an earlier run) and opens a fresh tab. Before, every later
+  run failed with "Page navigation did not commit"
+- helper skill: retry an uncertain update and a hung-tab error once on its own
+
+## 0.5.24 - 2026-12-20
+
+- helper skill: find old copies and duplicates of an ad from `previous_ids` and
+  the ID log on your own instead of asking the user for the IDs
+
+## 0.5.23 - 2026-12-20
+
+- new tool `kleinanzeigen_reference_images`: downloads the images of another
+  online listing (`referenceAdId`, e.g. the old copy before a republish) in
+  online order into `.kleinclaw/reference-images` and lists them next to the
+  local images of one ad, so the agent can restore an image order with
+  `kleinanzeigen_set_ad_images` and a scoped `kleinanzeigen_update`
+- helper skill: how to restore a lost image order, and to do it before the old
+  listing is deleted
+
+## 0.5.22 - 2026-12-20
+
+- every ad ID handed out or deleted is logged in
+  `.kleinclaw/ad-id-log.jsonl` next to config.yaml (JSONL: `at`, `event`
+  published/updated/deleted/delete-not-found/delete-failed, `id`,
+  `previousId`, `title`, `adFile`, `error`). Writing the log never breaks a run
+- ad.yaml keeps earlier IDs of a listing in `previous_ids` after a republish;
+  the field does not change the content hash and survives draft updates
+
+## 0.5.21 - 2026-12-20
+
+- `kleinanzeigen_delete` takes `onlineAdIds` for listings that exist only
+  online (the old copy after a republish, duplicates). miniclaw
+  (`delete --online-ads=…`) deletes only IDs that are published on the
+  account; the plugin refuses IDs that a local ad file still tracks, so the
+  current listing cannot be deleted this way. Local ad files stay untouched
+- helper skill: after a "new ad is live, but old ad … was not deleted" warning,
+  delete the old listing with `onlineAdIds` instead of asking the user to do
+  it by hand
+
+## 0.5.20 - 2026-12-20
+
+- publish never republishes an ad that is already live. Waiting for the
+  result and deleting the old ad now run after the attempt loop; a failure
+  there becomes a `Publish warning: … new ad is live, but old ad <id> was not
+  deleted` line instead of a retry. Before, a failed old-ad deletion retried
+  the whole publish and created duplicates
+- deleting ads reads the CSRF token from the page scripts
+  (`webContext.csrfToken`); `<meta name="_csrf">` is gone from
+  "Meine Anzeigen" and stays only as a fallback
+- helper skill: republish means new ad plus deleting the old one (never
+  extend, it costs money), how to read the new warning, Basis is automatic
+
+## 0.5.19 - 2026-12-20
+
+- package page, verified live: the page draws the package selection from
+  React state. A real mouse click on the Basis label turns "Weiter" into
+  "Anzeige aufgeben"; a radio that is only checked in the DOM made that click a
+  no-op. miniclaw now unchecks such a radio the way React tracks it, clicks
+  the Basis label with a real mouse click, waits for an enabled "Anzeige
+  aufgeben" and re-checks Basis before clicking. Script clicks remain as
+  fallbacks; the 0.5.18 prototype-setter reset is gone
+
+## 0.5.18 - 2026-12-20
+
+- package page: Basis is now selected in up to four ways until "Anzeige
+  aufgeben" appears: a JS click that first clears the pre-set checked state
+  (so React sees a real change), a real CDP mouse click on the Basis radio,
+  one on the "Basis Paket" title, and a click on the card. Right before
+  publishing, miniclaw re-checks that Basis is selected and nothing paid
+- a selected paid package aborts at once (`PackageSelectionError (paid)`)
+- if the publish button never appears, the error lists the package page
+  structure (radio names/states, button labels) for diagnosis; that page holds
+  no personal data
+- Windows: test suite green, LF checkout via `.gitattributes`, agent-facing
+  relative paths always use "/"
+
+## 0.5.17 - 2026-12-20
+
+- package page: the publish button reads "Weiter" until the page has
+  registered the Basis package, and only then "Anzeige aufgeben". miniclaw now
+  clicks Basis via radio, label and card in turn and waits for "Anzeige
+  aufgeben" after each try. It never clicks "Weiter"; if the button does not
+  appear, the attempt aborts with `PackageSelectionError`
+- a missing package page after "Nächster Schritt" is now a clear
+  `PackageSelectionError` instead of "submission may have succeeded"
+
+## 0.5.16 - 2026-12-20
+
+- publishing follows the new Kleinanzeigen two-step flow: "Nächster Schritt",
+  then the package page. miniclaw selects the free Basis package, checks that
+  no paid package is selected and only then clicks publish. If Basis cannot be
+  confirmed, the attempt aborts with `PackageSelectionError` and nothing is
+  published. Forms without the extra step keep the old submit button
+
+## 0.5.15 - 2026-12-20
+
+- publish and update without explicit scope (selectors `due`, `new`,
+  `changed`, `all`) pass every `ad.yaml` under `adRoots` plus whatever the
+  `ad_files` patterns of `config.yaml` match. Before, ads named `ad.yaml` were
+  invisible to these runs when `config.yaml` only had the default `ad_*`
+  pattern, so the scheduled `due` run always reported nothing due
+- miniclaw prints one line per retried or failed publish/update attempt with
+  the error, so a failed ad no longer ends with only "1 failed after retries"
+- `kleinanzeigen_list_ads` reports `effectiveRepublicationInterval` (own value
+  or `ad_defaults`), `ageDays` and `dueForRepublication`
+- quick tools accept an optional `timeoutMs` instead of rejecting the call
+
+## 0.5.14 - 2026-12-01
+
+- sync works in two stages. Stage 1 reads "Meine Anzeigen" (new read-only
+  miniclaw command `own-ads`, strict: an incomplete list fails instead of
+  leaving ads out) and matches it with the local ads:
+  - an ad whose stored ID is gone but whose title matches exactly one unclaimed
+    online ad was republished: the new ID is saved in `ad.yaml`
+    (`idRelinked`, `previousKleinanzeigenId`; dry run only reports it). Before,
+    such ads showed up as `deleted_online` because the old ID's page says
+    "Gelöscht"
+  - ads not listed at all are `missing_online` (reliable), several title
+    matches `ambiguous_online`
+  - online ads without a local ad are listed in `overview.onlineOnly`
+  - each checked ad carries its `onlineState` from the list
+- stage 2, the detail check, only covers listed ads; republished ads and ads
+  whose listed title or state differs come first
+- without a readable list the sync works as before (`overview.available:
+  false`)
+
+## 0.5.13 - 2026-11-27
+
+- sync: when the browser run ends early (lost browser connection, browser
+  restart, crash), ads it did not reach are `not_checked` instead of
+  `not_found_online`, and the result is `partial`. Before, a restarted browser
+  made every remaining ad look missing online
+
+## 0.5.12 - 2026-11-22
+
+- new plugin setting `paymentDetails` (`accountHolder`, `iban`, optional
+  `bic`; IBAN checksum verified): your own bank details for buyers who pay by
+  transfer
+- `kleinanzeigen_send_message`: `includePaymentDetails: true` replaces
+  `{bankverbindung}` in the text with the configured bank details (appended if
+  the placeholder is missing). The agent never types them; any other account
+  number, phone number, email, or link is still refused. The reply goes
+  through the message API, so the web chat's fraud warning dialog does not
+  appear
+- miniclaw `send-message`: `--allow-text=<TEXT>` exempts exactly that block
+  from the content checks
+- skill: bank transfer only after the user agreed for this buyer; replies never
+  through the browser's web chat, warnings are never clicked through
+
+## 0.5.11 - 2026-11-21
+
+- sync: `shipping_costs` is not compared when the local ad uses carriers
+  (`shipping_options`, e.g. `DHL_5`); Kleinanzeigen sets that price itself and
+  shows the cheapest one (`Versand ab 7,69 €`), so a carrier price change is no
+  online edit
+- sync: taking over a changed `shipping_type` (`PICKUP` to `SHIPPING`) also
+  takes over the online `shipping_costs` and `shipping_options`, so the local
+  ad does not end up with shipping but no price or carrier
+
+## 0.5.10 - 2026-11-21
+
+- miniclaw download reads the ad page layout of 2026-11 (gallery next to
+  `#viewad-main-info`):
+  - images: the ad images in page order (large `$_59` variant); thumbnails of
+    the seller's other ads and of similar ads are left out
+  - shipping: the shipping line in `#viewad-main-info` (`+ Versand ab 7,69 €`,
+    `Nur Abholung`)
+  - creation date: the date span in `#viewad-main-info`
+  - the old selectors are still tried first
+- with images and shipping readable again, `kleinanzeigen_sync` compares them
+  again; run it with `dryRun: true` first
+
+## 0.5.9 - 2026-11-21
+
+- `kleinanzeigen_sync` / `kleinanzeigen_sync_check`: the page structure is
+  saved to `.kleinclaw/diagnostics/page-structure-<time>.json` next to the
+  miniclaw `config.yaml` (the five newest are kept); `pageDiagnostics` now
+  names the file and the missing parts per ad instead of carrying the whole
+  structure, which the agent runtime cut off
+- miniclaw download: with `MINICLAW_PAGE_STRUCTURE_DIR` set, the page
+  structure goes to `page-structure-<id>.json` there instead of stderr
+- sync: `deleted_online` / `sold_online` tells the agent that Kleinanzeigen
+  shows a sold ad as `Gelöscht` too and to mark a sold item with
+  `kleinanzeigen_set_ad_fields` (`sold: true`), so the sync skips it
+
+## 0.5.8 - 2026-11-21
+
+- miniclaw download: when the gallery, the shipping line, or the creation date
+  cannot be read, or the title starts with a state label, the download prints
+  `Page structure for ad <id>: ...` on stderr: where ad images, the shipping
+  line, dates, and state labels sit on the page (element paths and at most 60
+  characters of label text, never the description); this finds the selectors
+  of the logged-in ad page
+- `kleinanzeigen_sync` / `kleinanzeigen_sync_check`: `pageDiagnostics` passes
+  that structure on per Kleinanzeigen ID
+
+## 0.5.7 - 2026-11-20
+
+- `kleinanzeigen_sync` / `kleinanzeigen_sync_check`: fields that could not be
+  read online (shipping `NOT_APPLICABLE`, empty `sell_directly`, no images) are
+  no longer reported as online edits; before, a dry run proposed to overwrite
+  the local category and shipping type with these placeholder values
+- sync: a category ID without its third level (`210/223`) matches the local
+  category `... > Ersatz- & Reparaturteile` (`210/223/ersatz_reparaturteile`)
+- sync: `Gelöscht •` / `Verkauft •` in front of the online title gives
+  `deleted_online` / `sold_online` and nothing is taken over; `Reserviert •` is
+  ignored for the comparison (`reserved: true`); a title taken over never
+  keeps the label
+- miniclaw download: the security overlay on the ad page is probed briefly
+  instead of waiting about 24 seconds on every ad
+
+## 0.5.6 - 2026-11-20
+
+- miniclaw download: the creation date is read best effort; when neither the
+  old XPath nor `#viewad-extra-info > div:nth-child(1) > span:nth-child(2)`
+  exists, the first German date in `#viewad-extra-info` is used, otherwise
+  `created_on` stays empty instead of failing the download
+
+## 0.5.5 - 2026-11-20
+
+- miniclaw download: optional fields on the ad page (street, phone, contact
+  name, price, shipping, gallery, the old creation-date XPath) are checked once
+  and briefly; before, every missing field waited through all retries (about
+  24 seconds), which made five ads take more than ten minutes
+- `kleinanzeigen_sync` and `kleinanzeigen_sync_check`: the browser run stops
+  60 seconds before the requested `timeoutMs`, so the agent gets the ads read so
+  far (`partial: true`); ads that were not reached are `not_checked` instead of
+  `not_found_online`
+
+## 0.5.4 - 2026-11-20
+
+- miniclaw download: one unreadable ad page no longer stops the whole run; the
+  other ads are still downloaded and `DONE:` reports `(N failed)`; a lost
+  browser connection still stops the run
+- miniclaw download: the seller's contact box is read best effort; a changed
+  layout (`No HTML element found with CSS class 'iconlist-text'`) leaves the
+  contact name out instead of failing the download
+- `kleinanzeigen_sync`: ads that could not be downloaded are reported as
+  `download_failed` with the reason instead of `not_found_online`
+
+## 0.5.3 - 2026-11-20
+
+- browser tools (publish, update, delete, download, extend, verify, sync,
+  sync check, market search, messages, send message, browser check) accept
+  `timeoutMs` and ask the agent to pass 600000: the Codex agent harness stops
+  plugin tool calls after 90 seconds otherwise, while the browser run continues
+  in the background
+- `kleinanzeigen_sync`: `maxAds` defaults to 5 (maximum 20)
+- helper skill: pass `timeoutMs`, and check the local ad before repeating an
+  action after a harness timeout
+
+## 0.5.2 - 2026-11-20
+
+- `kleinanzeigen_status`: `pluginVersion` reports the installed KleinClaw version,
+  `runtimeVersion` the embedded miniclaw runtime (`version` stays the runtime
+  version for compatibility)
+
 ## 0.5.1 - 2026-11-20
 
 - add `kleinanzeigen_sync`: compare up to 20 published ads with Kleinanzeigen in one

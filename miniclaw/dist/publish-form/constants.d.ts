@@ -19,9 +19,15 @@ export declare const IMAGE_MARKER_SELECTOR = "input[name^='adImages'][name$='.ur
 export declare const IMAGE_REMOVE_BUTTON_SELECTOR = "button[aria-label='Bild entfernen']";
 export declare const CAPTCHA_IFRAME_SELECTOR: string;
 export declare const SUBMIT_BUTTON_XPATH: string;
+export declare const NEXT_STEP_BUTTON_XPATH = "//button[contains(., 'N\u00E4chster Schritt')]";
+export declare const PACKAGE_PAGE_XPATH = "//*[contains(text(), 'Basis Paket') or contains(text(), 'W\u00E4hle nun dein Paket')]";
+export declare const PACKAGE_PUBLISH_BUTTON_XPATH: string;
+export declare const BASIC_PACKAGE_LABEL_SELECTOR = "[data-kleinclaw-basic-label='1']";
+export type BasicPackageMode = "check" | "prepare" | "label-click" | "card" | "describe";
+export declare const selectBasicPackageJs: (mode: BasicPackageMode) => string;
 export declare const IMPRINT_GUIDANCE_SUBMIT_ID = "imprint-guidance-submit";
 export declare const NO_IMAGE_HINT_BUTTON_XPATH = "//button[contains(., \"Ohne Bild ver\u00F6ffentlichen\")]";
-export declare const VISIBILITY_UPSELL_SKIP_BUTTON_XPATH = "//button[contains(., \"Ohne Hochschieben weiter\")]";
+export declare const VISIBILITY_UPSELL_SKIP_BUTTON_XPATH = "//button[starts-with(normalize-space(.), \"Ohne \") and contains(., \" weiter\")]";
 export declare const PAYMENT_FORM_ID = "myftr-shppngcrt-frm";
 export declare const CONFIRMATION_URL_FRAGMENT = "p-anzeige-aufgeben-bestaetigung.html?adId=";
 export declare const TRACKING_SCRIPT_TEXT_JS = "[...document.querySelectorAll('script')].map(s => s.textContent).join('\\n')";

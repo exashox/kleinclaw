@@ -146,7 +146,8 @@ export async function runLiveBrowserCommand(
   }
 
   const loaded = await loadSideEffectAds(parsed);
-  if (!loaded.ads.length) {
+  const onlineDelete = parsed.command === "delete" && !!parsed.onlineAdIds?.length;
+  if (!loaded.ads.length && !onlineDelete) {
     printDoneBlock(noAdsMessage(parsed.command) ?? "DONE: No ads found.");
     return 0;
   }

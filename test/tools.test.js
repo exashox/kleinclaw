@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { TMP_ROOT } from "./helpers/tmp-root.js";
 import {
   createCommandRunner,
   createKleinClawPluginEntry,
@@ -50,7 +50,7 @@ describe("kleinanzeigen plugin tools", () => {
     entry.register(api);
 
     assert.equal(entry.id, "kleinclaw");
-    assert.equal(registeredTools.length, 16);
+    assert.equal(registeredTools.length, createKleinanzeigenTools().length);
     assert.deepEqual(
       registeredTools.map(({ tool }) => tool.name),
       createKleinanzeigenTools().map((tool) => tool.name),
@@ -141,7 +141,7 @@ describe("kleinanzeigen plugin tools", () => {
   });
 
   it("passes a plugin-scoped sanitized environment to tool commands", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-plugin-env-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-plugin-env-"));
     const configPath = path.join(tmp, "config.yaml");
     const originalPath = process.env.PATH;
     const originalDisplay = process.env.DISPLAY;
@@ -215,7 +215,34 @@ describe("kleinanzeigen plugin tools", () => {
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_browser_configure"), true);
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_draft_ad"), true);
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_set_ad_active"), true);
-    assert.equal(tools.length, 28);
+    assert.equal(tools.length, 29);
+    // Long browser runs ask for timeoutMs so agent harnesses do not stop them after 90 s;
+    // quick tools accept it too, so a habitual timeoutMs does not fail the call.
+    for (const tool of tools) {
+      const hasTimeout = Object.hasOwn(tool.parameters.properties ?? {}, "timeoutMs");
+      const longRunning = [
+        "kleinanzeigen_verify",
+        "kleinanzeigen_publish",
+        "kleinanzeigen_update",
+        "kleinanzeigen_delete",
+        "kleinanzeigen_download",
+        "kleinanzeigen_extend",
+        "kleinanzeigen_sync",
+        "kleinanzeigen_sync_check",
+        "kleinanzeigen_reference_images",
+        "kleinanzeigen_market_search",
+        "kleinanzeigen_messages",
+        "kleinanzeigen_send_message",
+        "kleinanzeigen_browser_check",
+      ].includes(tool.name);
+      assert.equal(hasTimeout, true, `${tool.name} timeoutMs`);
+      assert.equal(tool.parameters.properties.timeoutMs.maximum, 600000);
+      if (longRunning) {
+        assert.match(tool.description, /Pass timeoutMs: 600000\./);
+      } else {
+        assert.doesNotMatch(tool.description, /Pass timeoutMs/);
+      }
+    }
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_find_ad"), false);
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_categories"), false);
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_market_search"), false);
@@ -230,6 +257,7 @@ describe("kleinanzeigen plugin tools", () => {
         "kleinanzeigen_set_ad_images",
         "kleinanzeigen_assign_internal_ids",
         "kleinanzeigen_sync_check",
+        "kleinanzeigen_reference_images",
         "kleinanzeigen_sync",
         "kleinanzeigen_storage_cleanup",
         "kleinanzeigen_image_preferences",
@@ -356,7 +384,7 @@ describe("kleinanzeigen plugin tools", () => {
   });
 
   it("runs a mock CLI and returns sanitized output", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-test-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-test-"));
     const mockCli = path.join(tmp, "mock-cli.mjs");
     const mockConfig = path.join(tmp, "config.yaml");
     await fs.writeFile(mockConfig, "not read by the plugin\n", "utf8");
@@ -365,7 +393,7 @@ describe("kleinanzeigen plugin tools", () => {
       [
         "#!/usr/bin/env node",
         "console.log(process.argv.slice(2).join(' '));",
-        `console.log('using ${mockConfig}');`,
+        `console.log(${JSON.stringify(`using ${mockConfig}`)});`,
         "console.error('password: should-not-leak');",
       ].join("\n"),
       "utf8",

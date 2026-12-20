@@ -25,6 +25,7 @@ import {
   setKleinanzeigenAdFields,
   setKleinanzeigenAdImages,
   syncCheckKleinanzeigenAd,
+  referenceImagesKleinanzeigenAd,
   syncKleinanzeigenAds,
 } from "./cli.js";
 
@@ -41,6 +42,7 @@ export const SIDE_EFFECT_TOOL_NAMES = new Set([
   "kleinanzeigen_set_ad_images",
   "kleinanzeigen_assign_internal_ids",
   "kleinanzeigen_sync_check",
+  "kleinanzeigen_reference_images",
   "kleinanzeigen_sync",
   "kleinanzeigen_storage_cleanup",
   "kleinanzeigen_image_preferences",
@@ -74,7 +76,7 @@ function relativeConfiguredPath(value, config = {}) {
     const rootResolved = path.resolve(root);
     const relative = path.relative(rootResolved, resolved);
     if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
-      return relative || path.basename(rootResolved);
+      return relative ? relative.split(path.sep).join("/") : path.basename(rootResolved);
     }
   }
 
@@ -169,6 +171,11 @@ export function buildKleinanzeigenApprovalDescription({ toolName, params = {}, c
   if (Array.isArray(params.adIds) && params.adIds.length > 0) {
     lines.push(`Ad IDs (${params.adIds.length}): ${truncateText(params.adIds.join(", "), 44)}`);
   }
+  if (Array.isArray(params.onlineAdIds) && params.onlineAdIds.length > 0) {
+    lines.push(
+      `Online-only ad IDs (${params.onlineAdIds.length}): ${truncateText(params.onlineAdIds.join(", "), 44)}`,
+    );
+  }
   if (operation !== "draft_ad" && typeof params.title === "string") {
     lines.push(`New title: ${truncateText(params.title, 60)}`);
   }
@@ -199,6 +206,9 @@ export function buildKleinanzeigenApprovalDescription({ toolName, params = {}, c
   }
   if (operation === "image_preferences" && typeof params.rule === "string") {
     lines.push(`Image rule: ${truncateText(params.rule, 100)}`);
+  }
+  if (operation === "reference_images" && typeof params.referenceAdId === "string") {
+    lines.push(`Opens the live browser and downloads the images of listing ${truncateText(params.referenceAdId, 20)}`);
   }
   if (operation === "sync_check") {
     lines.push("Opens the live browser and downloads this ad to compare it");
@@ -609,7 +619,9 @@ function statusTool(config) {
     name: "kleinanzeigen_status",
     label: "Kleinanzeigen Status",
     description:
-      "Check embedded miniclaw availability and config wiring without reading the config.",
+      "Check embedded miniclaw availability and config wiring without reading the config. " +
+      "pluginVersion is the installed KleinClaw version; runtimeVersion is the embedded " +
+      "miniclaw runtime.",
     parameters: objectSchema({}),
     operation: "status",
     handler: (toolConfig) => getKleinanzeigenStatus(toolConfig),
@@ -926,8 +938,10 @@ function sendMessageTool(config) {
       "wrote something newer than afterMessageId, if the last message is already the " +
       "seller's, if the conversation is about another ad, or if the text names a price " +
       "below the ad's minPrice (the asking price when none is set). Text with phone " +
-      "numbers, email addresses, links, or account numbers is refused. Cannot accept or " +
-      "decline \"Direkt kaufen\" offers.",
+      "numbers, email addresses, links, or account numbers is refused. To send the user's " +
+      "own bank details (plugin setting paymentDetails), write {bankverbindung} in the text " +
+      "and set includePaymentDetails: true; only after the user agreed to a bank transfer " +
+      "with this buyer. Cannot accept or decline \"Direkt kaufen\" offers.",
     parameters: objectSchema(
       {
         confirm: confirmSchema,
@@ -951,7 +965,16 @@ function sendMessageTool(config) {
           type: "string",
           minLength: 1,
           maxLength: 1000,
-          description: "The reply as the buyer will read it.",
+          description:
+            "The reply as the buyer will read it. {bankverbindung} marks where the " +
+            "configured bank details go.",
+        },
+        includePaymentDetails: {
+          type: "boolean",
+          description:
+            "Replace {bankverbindung} with the user's bank details from the plugin settings " +
+            "(appended when the placeholder is missing). Only after the user agreed to a bank " +
+            "transfer with this buyer. Defaults to false.",
         },
         markRead: {
           type: "boolean",
@@ -1129,15 +1152,47 @@ function syncCheckTool(config) {
   });
 }
 
+function referenceImagesTool(config) {
+  return localTool(config, {
+    name: "kleinanzeigen_reference_images",
+    label: "Kleinanzeigen Reference Images",
+    description:
+      "Download the images of another online listing (e.g. the old copy before a republish " +
+      "or a duplicate) in their online order into .kleinclaw/reference-images, next to the " +
+      "local images of one ad. Use it to restore an image order: match the pictures, then " +
+      "kleinanzeigen_set_ad_images. Do this before deleting the old listing. Opens the live " +
+      "browser; nothing is changed on Kleinanzeigen or in the ad.",
+    parameters: objectSchema(
+      {
+        confirm: confirmSchema,
+        ...singleAdScopeProperties,
+        referenceAdId: {
+          type: "string",
+          pattern: "^[0-9]{5,}$",
+          description: "Kleinanzeigen ID of the listing whose image order to copy.",
+        },
+      },
+      ["confirm", "referenceAdId"],
+    ),
+    operation: "reference_images",
+    needsUserAction: true,
+    handler: (toolConfig, params) => referenceImagesKleinanzeigenAd(params, toolConfig),
+  });
+}
+
 function syncTool(config) {
   return localTool(config, {
     name: "kleinanzeigen_sync",
     label: "Kleinanzeigen Sync",
     description:
-      "Compare up to 20 published local ads with Kleinanzeigen in one browser run (oldest " +
-      "sync first). Online changes are taken over locally when the local ad is unchanged; " +
-      "local changes are reported as local_ahead, changes on both sides as conflict. " +
-      "Nothing is changed on Kleinanzeigen.",
+      "Sync local ads with Kleinanzeigen. Stage 1 reads \"Meine Anzeigen\" for all ads: " +
+      "republished ads get their new ID (idRelinked), ads not listed are missing_online, " +
+      "online ads without a local ad are in overview.onlineOnly. Stage 2 compares up to " +
+      "maxAds listed ads in detail (default 5, max 20). Online changes are taken over " +
+      "locally when the local ad is unchanged; local changes are reported as local_ahead, " +
+      "changes on both sides as conflict. The browser run stops 60 s before timeoutMs and " +
+      "returns a partial result; ads it did not reach are not_checked. Nothing is changed " +
+      "on Kleinanzeigen.",
     parameters: objectSchema(
       {
         confirm: confirmSchema,
@@ -1146,7 +1201,7 @@ function syncTool(config) {
           type: "integer",
           minimum: 1,
           maximum: 20,
-          description: "Maximum ads per run. Defaults to 20.",
+          description: "Maximum ads per run. Defaults to 5; more may not finish within the tool time budget.",
         },
         dryRun: {
           type: "boolean",
@@ -1318,8 +1373,70 @@ function bindToolConfig(tool, config) {
   };
 }
 
+// Agent harnesses bound each tool call on their own: the Codex harness gives a
+// dynamic tool 90 s unless the call passes timeoutMs (capped at 600000). Browser
+// runs need longer, so these tools accept timeoutMs and ask the agent to send it.
+export const LONG_RUNNING_TOOL_NAMES = new Set([
+  "kleinanzeigen_verify",
+  "kleinanzeigen_publish",
+  "kleinanzeigen_update",
+  "kleinanzeigen_delete",
+  "kleinanzeigen_download",
+  "kleinanzeigen_extend",
+  "kleinanzeigen_sync",
+  "kleinanzeigen_sync_check",
+  "kleinanzeigen_reference_images",
+  "kleinanzeigen_market_search",
+  "kleinanzeigen_messages",
+  "kleinanzeigen_send_message",
+  "kleinanzeigen_browser_check",
+]);
+
+export const HARNESS_TIMEOUT_MS = 600000;
+
+const harnessTimeoutSchema = {
+  type: "integer",
+  minimum: 1000,
+  maximum: HARNESS_TIMEOUT_MS,
+  description:
+    `Time budget for this tool call in ms. Always pass ${HARNESS_TIMEOUT_MS}: browser runs ` +
+    "take minutes, and some agent harnesses stop tool calls after 90 s otherwise.",
+};
+
+// Agents tend to send timeoutMs to every kleinanzeigen tool once they learned it,
+// so the quick tools accept it too instead of failing the call.
+const optionalTimeoutSchema = {
+  ...harnessTimeoutSchema,
+  description: "Optional time budget for this tool call in ms. Not needed for this tool.",
+};
+
+function withHarnessTimeouts(tools) {
+  return tools.map((tool) => {
+    if (!LONG_RUNNING_TOOL_NAMES.has(tool.name)) {
+      if (tool.parameters?.type !== "object" || tool.parameters.properties?.timeoutMs) {
+        return tool;
+      }
+      return {
+        ...tool,
+        parameters: {
+          ...tool.parameters,
+          properties: { ...tool.parameters.properties, timeoutMs: optionalTimeoutSchema },
+        },
+      };
+    }
+    return {
+      ...tool,
+      description: `${tool.description} Pass timeoutMs: ${HARNESS_TIMEOUT_MS}.`,
+      parameters: {
+        ...tool.parameters,
+        properties: { ...tool.parameters.properties, timeoutMs: harnessTimeoutSchema },
+      },
+    };
+  });
+}
+
 export function createKleinanzeigenTools(config = {}) {
-  return [
+  return withHarnessTimeouts([
     statusTool(config),
     listAdsTool(config),
     adSchemaTool(config),
@@ -1338,6 +1455,7 @@ export function createKleinanzeigenTools(config = {}) {
     setAdImagesTool(config),
     assignInternalIdsTool(config),
     syncCheckTool(config),
+    referenceImagesTool(config),
     syncTool(config),
     storageCleanupTool(config),
     imagePreferencesTool(config),
@@ -1397,9 +1515,20 @@ export function createKleinanzeigenTools(config = {}) {
       label: "Kleinanzeigen Delete",
       description:
         "Delete explicitly selected Kleinanzeigen ads (adIds or internalIds) via miniclaw " +
-        "after confirmation.",
+        "after confirmation. For listings that exist only online (an old copy after " +
+        "republishing, duplicates) pass onlineAdIds instead; IDs a local ad still tracks " +
+        "are refused there.",
       operation: "delete",
-      parameters: adOperationSchema({}, ["confirm"]),
+      parameters: adOperationSchema({
+        onlineAdIds: {
+          type: "array",
+          items: { type: "string", pattern: "^[0-9]+$" },
+          minItems: 1,
+          maxItems: 20,
+          description:
+            "Kleinanzeigen IDs of online-only listings to delete. Not combinable with adIds.",
+        },
+      }, ["confirm"]),
     }),
     configuredOperationTool(config, {
       name: "kleinanzeigen_download",
@@ -1421,5 +1550,5 @@ export function createKleinanzeigenTools(config = {}) {
         selector: operationSelectorSchema(["all"], "all"),
       }),
     }),
-  ];
+  ]);
 }

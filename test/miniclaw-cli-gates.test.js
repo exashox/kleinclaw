@@ -13,6 +13,7 @@ import { runLiveBrowserCommand } from "../miniclaw/dist/cli/live-browser.js";
 import { runInjectedPublishUpdateCommand } from "../miniclaw/dist/cli/injected-runners.js";
 import { runSideEffectCommand } from "../miniclaw/dist/cli/side-effect-dispatch.js";
 import {
+  attemptFailureLines,
   browserCommandMessage,
   deleteDoneMessage,
   downloadDoneMessage,
@@ -345,7 +346,10 @@ describe("miniclaw CLI browser gates", () => {
     }
   });
 
-  it("closes live side effects before exiting on SIGINT and SIGTERM", async () => {
+  // Windows kills the child on kill("SIGINT"), so no signal handler can run.
+  it("closes live side effects before exiting on SIGINT and SIGTERM", {
+    skip: process.platform === "win32" && "POSIX signals not delivered on Windows",
+  }, async () => {
     await runSignalCleanupSmoke("SIGINT", 130);
     await runSignalCleanupSmoke("SIGTERM", 143);
   });
@@ -407,6 +411,23 @@ describe("miniclaw injected command messages", () => {
       ),
       /--fill-only needs exactly one selected ad, got 2/,
     );
+  });
+
+  it("prints why publish attempts were retried or failed", () => {
+    assert.deepEqual(attemptFailureLines([
+      { status: "success", title: "Lamp", attempt: 1 },
+      {
+        status: "retry",
+        title: "Charger",
+        attempt: 1,
+        errorName: "TimeoutError",
+        errorMessage: "price field not found",
+      },
+      { status: "failed", title: "Charger", attempt: 3 },
+    ]), [
+      "Publish retrying (attempt 1): Charger: TimeoutError: price field not found",
+      "Publish failed (attempt 3): Charger: unknown error",
+    ]);
   });
 
   it("keeps user-visible DONE and browser-gate messages stable", () => {

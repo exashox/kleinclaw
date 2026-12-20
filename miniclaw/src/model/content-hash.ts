@@ -44,6 +44,8 @@ const METADATA_FIELDS = new Set([
   "onlineHash",
   "last_synced_on",
   "lastSyncedOn",
+  "previous_ids",
+  "previousIds",
 ]);
 
 function hashFloat(value: number | null): HashFloatValue | null {

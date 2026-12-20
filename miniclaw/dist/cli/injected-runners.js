@@ -6,7 +6,7 @@ import { isNumericIdSelector } from "../ad-selector.js";
 import { AdUpdateStrategy } from "../model/ad-model.js";
 import { runPublishAdsBatch, runUpdateAdsBatch, } from "../publish-orchestration.js";
 import { ensureDirectory } from "../workspace.js";
-import { deleteDoneMessage, downloadDoneMessage, extendDoneMessage, noAdsMessage, printDoneBlock, sideEffectDoneMessage, } from "./messages.js";
+import { attemptFailureLines, deleteDoneMessage, downloadDoneMessage, extendDoneMessage, noAdsMessage, printDoneBlock, sideEffectDoneMessage, } from "./messages.js";
 import { loadDownloadCommand, loadSideEffectAds, } from "./loaders.js";
 async function loadInjectedSideEffectContext(parsed, sideEffects, loaded) {
     const { ads, config } = loaded ?? await loadSideEffectAds(parsed);
@@ -84,6 +84,9 @@ export async function runInjectedPublishUpdateCommand(parsed, sideEffects, loade
             ...commonOptions,
             publishAd: sideEffects.updateAd,
         });
+    for (const line of attemptFailureLines(result.events)) {
+        console.error(line);
+    }
     printDoneBlock(sideEffectDoneMessage(parsed.command, result.succeeded, result.failed));
     return 0;
 }
@@ -92,6 +95,9 @@ export function hasInjectedDeleteHandlers(command, sideEffects) {
         hasSideEffectHandlers(sideEffects, ["fetchPublishedAds", "deleteAd"]);
 }
 export async function runInjectedDeleteCommand(parsed, sideEffects, loaded) {
+    if (parsed.onlineAdIds?.length) {
+        return await runOnlineDelete(parsed, parsed.onlineAdIds, sideEffects, loaded);
+    }
     const loadedContext = await loadInjectedSideEffectContext(parsed, sideEffects, loaded);
     if (!loadedContext) {
         return 0;
@@ -104,6 +110,45 @@ export async function runInjectedDeleteCommand(parsed, sideEffects, loaded) {
         publishedAds,
         saveAdConfig: saveDataFile,
     });
+    printDoneBlock(deleteDoneMessage(result.deleted, result.processed));
+    return 0;
+}
+/**
+ * Deletes listings that exist only online (e.g. leftovers or duplicates).
+ * Each ID must be one of the account's published ads; nothing local changes.
+ */
+async function runOnlineDelete(parsed, onlineAdIds, sideEffects, loaded) {
+    const { config } = loaded ?? await loadSideEffectAds(parsed);
+    const publishedAds = await sideEffects.fetchPublishedAds({ ads: [], config, parsed });
+    const onlineIds = new Set(publishedAds.map((ad) => Number(ad.id)).filter(Number.isFinite));
+    const ads = [];
+    for (const id of onlineAdIds) {
+        if (!onlineIds.has(id)) {
+            console.error(`Online delete skipped: ${id} is not one of your published ads`);
+            continue;
+        }
+        const title = String(publishedAds.find((ad) => Number(ad.id) === id)
+            ?.title ?? `online ad ${id}`);
+        ads.push({
+            ad: { id, title },
+            filePath: "",
+            raw: {},
+            relativePath: `online:${id}`,
+        });
+    }
+    if (!ads.length) {
+        printDoneBlock(deleteDoneMessage(0, 0));
+        return 0;
+    }
+    const result = await runDeleteAdsBatch(ads, {
+        afterDelete: "NONE",
+        deleteAd: sideEffects.deleteAd,
+        deleteOldAdsByTitle: false,
+        publishedAds,
+    });
+    for (const event of result.events) {
+        console.error(`Online delete ${event.status}: ${event.relativePath.replace("online:", "")} ${event.title}`);
+    }
     printDoneBlock(deleteDoneMessage(result.deleted, result.processed));
     return 0;
 }
@@ -154,6 +199,6 @@ export async function runInjectedDownloadCommand(parsed, sideEffects, workspace)
         savedAds,
         selector: effectiveSelector,
     });
-    printDoneBlock(downloadDoneMessage(result.selector, result.downloaded, result.targetCount));
-    return 0;
+    printDoneBlock(downloadDoneMessage(result.selector, result.downloaded, result.targetCount, result.failed));
+    return result.failed > 0 && result.downloaded === 0 ? 1 : 0;
 }

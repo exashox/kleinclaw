@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { Config } from "../miniclaw/dist/model/config-model.js";
+import { DownloadAdExtractor } from "../miniclaw/dist/download-extractor.js";
 import {
   extractCategoryFromAdPage,
   extractSpecialAttributesFromAdPage,
@@ -253,6 +254,124 @@ describe("miniclaw download contact and classification", () => {
     });
   });
 
+  it("downloads without a contact name when the contact box layout changed", async () => {
+    const controller = createController({
+      elements: {
+        [key(By.ID, "viewad-contact")]: fakeElement(),
+        [key(By.CLASS_NAME, "iconlist-text")]: new TimeoutError("layout changed"),
+        [key(By.CLASS_NAME, "userprofile-vip")]: new TimeoutError("layout changed"),
+        [key(By.CLASS_NAME, "text-body-regular-strong")]: new TimeoutError("layout changed"),
+      },
+      texts: {
+        [key(By.ID, "viewad-locality")]: "10115 Berlin Mitte",
+        [key(By.ID, "street-address")]: new TimeoutError("no street"),
+        [key(By.ID, "viewad-contact-phone")]: new TimeoutError("no phone"),
+      },
+    });
+
+    assert.deepEqual(await extractContactFromAdPage(controller), {
+      location: "Berlin Mitte",
+      phone: null,
+      street: null,
+      zipcode: "10115",
+    });
+  });
+
+  it("probes optional fields once instead of waiting through every retry", async () => {
+    const present = new Set([key(By.ID, "viewad-locality"), key(By.ID, "viewad-contact")]);
+    const slowLookups = [];
+    const base = createController({
+      elements: { [key(By.ID, "viewad-contact")]: fakeElement() },
+      texts: { [key(By.ID, "viewad-locality")]: "10115 Berlin Mitte" },
+    });
+    const controller = {
+      ...base,
+      async webProbe(type, value) {
+        return present.has(key(type, value)) ? fakeElement() : null;
+      },
+      async webFind(type, value, options) {
+        slowLookups.push(key(type, value));
+        return base.webFind(type, value, options);
+      },
+      async webText(type, value, options) {
+        slowLookups.push(key(type, value));
+        return base.webText(type, value, options);
+      },
+    };
+
+    assert.deepEqual(await extractContactFromAdPage(controller), {
+      location: "Berlin Mitte",
+      phone: null,
+      street: null,
+      zipcode: "10115",
+    });
+    assert.deepEqual(await extractPricingInfoFromAdPage(controller), [null, "NOT_APPLICABLE"]);
+    assert.deepEqual(
+      await extractShippingInfoFromAdPage(new Config({}), controller),
+      ["NOT_APPLICABLE", null, null],
+    );
+    // Only fields that exist are read with the regular (retrying) lookup.
+    assert.deepEqual(slowLookups, [key(By.ID, "viewad-locality"), key(By.ID, "viewad-contact")]);
+  });
+
+  it("reads the creation date best effort when the old selectors are gone", async () => {
+    const extractorFor = (extraInfo) => new DownloadAdExtractor({
+      config: new Config({}),
+      downloadDir: os.tmpdir(),
+      controller: {
+        ...createController(),
+        async webProbe() {
+          return null;
+        },
+        async webExecute() {
+          return extraInfo;
+        },
+      },
+    });
+    assert.equal(
+      await extractorFor("Anzeigen-ID 3571107447\nErstellt am 03.11.2026\n42 Besucher")
+        .extractCreationDateFromAdPage(),
+      "2026-11-03T00:00:00",
+    );
+    assert.equal(await extractorFor("").extractCreationDateFromAdPage(), null);
+  });
+
+  it("reads shipping and date from the main info box of the 2026-11 layout", async () => {
+    const { MAIN_INFO_SHIPPING_SCRIPT } = await import(
+      "../miniclaw/dist/download-extractor/pricing-shipping.js"
+    );
+    const scripts = [];
+    const controller = {
+      ...createController({
+        request: async () => ({
+          statusCode: 200,
+          statusMessage: "ok",
+          headers: {},
+          content: JSON.stringify({ data: { shippingOptionsResponse: { options: [] } } }),
+        }),
+      }),
+      async webProbe() {
+        return null;
+      },
+      async webExecute(script) {
+        scripts.push(script);
+        if (script === MAIN_INFO_SHIPPING_SCRIPT) {
+          return "Versand ab 7,69 €";
+        }
+        return script.includes("#viewad-main-info span") ? "18.11.2026" : "";
+      },
+    };
+    assert.deepEqual(
+      await extractShippingInfoFromAdPage(new Config({}), controller),
+      ["SHIPPING", 7.69, null],
+    );
+    const extractor = new DownloadAdExtractor({ config: new Config({}), downloadDir: os.tmpdir(), controller });
+    assert.equal(await extractor.extractCreationDateFromAdPage(), "2026-11-18T00:00:00");
+    assert.ok(MAIN_INFO_SHIPPING_SCRIPT.includes(String.raw`/^\+?\s*(Versand|Nur Abholung)/i`));
+    assert.doesNotThrow(() => new Function(`return ${MAIN_INFO_SHIPPING_SCRIPT};`));
+    assert.ok(scripts.length >= 2);
+  });
+
   it("uses published-ad metadata for sell-directly and category breadcrumbs", async () => {
     assert.equal(
       extractSellDirectlyFromAdPage(
@@ -346,6 +465,53 @@ describe("miniclaw download images and persistence", () => {
     ]);
   });
 
+  it("reads the gallery of the 2026-11 layout next to the main info box", async () => {
+    const { MAIN_GALLERY_SCRIPT } = await import("../miniclaw/dist/download-extractor/images.js");
+    const api = "https://img.kleinanzeigen.de/api/v1/prod-ads/images";
+    const img = (src, inList = false) => ({
+      currentSrc: src,
+      src,
+      dataset: {},
+      closest: () => (inList ? {} : null),
+    });
+    // Fake page: two gallery images (one repeated by the carousel), a seller
+    // thumbnail in a list, and a non-ad image.
+    const column = {
+      querySelectorAll: () => [
+        img(`${api}/aa/one?rule=$_59.AUTO`),
+        img(`${api}/bb/two?rule=$_59.AUTO`),
+        img(`${api}/aa/one?rule=$_59.AUTO`),
+        img(`${api}/cc/other-ad?rule=$_12.AUTO`, true),
+        img("https://static.kleinanzeigen.de/logo.png"),
+      ],
+    };
+    const fakeDocument = { querySelector: () => ({ parentElement: column }) };
+    const urls = JSON.parse(new Function("document", `return ${MAIN_GALLERY_SCRIPT};`)(fakeDocument));
+    assert.deepEqual(urls, [`${api}/aa/one?rule=$_59.AUTO`, `${api}/bb/two?rule=$_59.AUTO`]);
+
+    const controller = {
+      ...createController(),
+      async webProbe() {
+        return null;
+      },
+      async webExecute(script) {
+        return script === MAIN_GALLERY_SCRIPT ? JSON.stringify(urls) : "";
+      },
+    };
+    const calls = [];
+    const images = await downloadImagesFromAdPage(
+      controller,
+      async (url, directory, prefix, imageNumber) => {
+        calls.push(url);
+        return path.join(directory, `${prefix}${imageNumber}.jpg`);
+      },
+      "/tmp/downloads",
+      "ad_123",
+    );
+    assert.deepEqual(images, ["ad_123__img1.jpg", "ad_123__img2.jpg"]);
+    assert.deepEqual(calls, urls);
+  });
+
   it("times out stalled image downloads", async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "miniclaw-image-"));
     const originalFetch = globalThis.fetch;
@@ -417,5 +583,58 @@ describe("miniclaw download images and persistence", () => {
     } finally {
       await fs.rm(tmp, { force: true, recursive: true });
     }
+  });
+});
+
+describe("miniclaw download page structure diagnostics", async () => {
+  const {
+    PAGE_STRUCTURE_SCRIPT,
+    reportPageStructure,
+  } = await import("../miniclaw/dist/download-extractor/page-structure.js");
+
+  it("ships a page script that parses", () => {
+    assert.doesNotThrow(() => new Function(`return ${PAGE_STRUCTURE_SCRIPT};`));
+    // Regex escapes must survive into the page (a plain template literal drops them).
+    assert.ok(PAGE_STRUCTURE_SCRIPT.includes(String.raw`/\s+/g`));
+    assert.ok(PAGE_STRUCTURE_SCRIPT.includes(String.raw`\bvor (einer|einem|\d+)\b`));
+  });
+
+  it("logs the structure with the missing parts and never fails the download", async () => {
+    const lines = [];
+    const structure = { images: [{ path: "div#gallery > figure", count: 6, distinct: 6 }] };
+    await reportPageStructure(
+      { webExecute: async () => JSON.stringify(structure) },
+      3568173226,
+      ["images"],
+      { log: (line) => lines.push(line), directory: "" },
+    );
+    assert.equal(lines.length, 1);
+    const [prefix, json] = lines[0].split(/: (.*)/s);
+    assert.equal(prefix, "Page structure for ad 3568173226");
+    assert.deepEqual(JSON.parse(json), { missing: ["images"], structure });
+
+    await reportPageStructure(
+      { webExecute: async () => { throw new Error("page gone"); } },
+      1,
+      ["images"],
+      { log: (line) => lines.push(line), directory: "" },
+    );
+    assert.equal(lines.length, 1, "a failing page script stays silent");
+  });
+
+  it("saves the structure to a file when a directory is given", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "page-structure-"));
+    const lines = [];
+    await reportPageStructure(
+      { webExecute: async () => JSON.stringify({ images: [] }) },
+      42,
+      ["images", "shipping"],
+      { log: (line) => lines.push(line), directory },
+    );
+    assert.deepEqual(
+      JSON.parse(await fs.readFile(path.join(directory, "page-structure-42.json"), "utf8")),
+      { missing: ["images", "shipping"], structure: { images: [] } },
+    );
+    assert.deepEqual(lines, ["Page structure for ad 42 saved (missing: images, shipping)"]);
   });
 });

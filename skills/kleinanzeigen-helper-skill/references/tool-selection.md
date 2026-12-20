@@ -1,7 +1,9 @@
 ## Tool Selection
 
 - `kleinanzeigen_status`: check runtime availability, config wiring, workspace
-  mode, version, and supported commands without reading the config contents.
+  mode, versions, and supported commands without reading the config contents.
+  `pluginVersion` is the installed KleinClaw version (report this one);
+  `runtimeVersion`/`version` is the embedded miniclaw runtime.
 - `kleinanzeigen_list_ads`: discover configured local ad folders and return
   internal IDs, titles, Kleinanzeigen IDs, active state, and relative handles,
   plus ads without internal ID and duplicate internal IDs.
@@ -28,6 +30,9 @@
   confirmation. Needs `afterMessageId` (= `newestMessageId`) and refuses when the
   buyer wrote something newer, when it is the buyer's turn, or when the text
   names a price below the ad's `minPrice` (asking price if none is set).
+  `includePaymentDetails: true` puts the user's configured bank details in
+  place of `{bankverbindung}` (only after the user agreed to a transfer; see
+  negotiation.md). Never send replies through the web chat in the browser.
 - `kleinanzeigen_read_ad`: read one existing ad config under configured
   `adRoots`, with contact fields redacted by default.
 - `kleinanzeigen_images_list`: list image files under one configured ad
@@ -45,6 +50,9 @@
   unassigned and duplicate images to the trash and remove temporary folders.
 - `kleinanzeigen_image_preferences`: what was learned about the user's image
   order; read it before proposing an order; manage the user's image rules.
+- `kleinanzeigen_reference_images`: images of another online listing (the old
+  copy, a duplicate) in online order, to restore an image order. Run it before
+  deleting the old listing.
 - `kleinanzeigen_sync_check`: download one published ad temporarily and
   compare it with the local `ad.yaml`; `apply`/`applyImages` take over the
   online version. Opens the live browser, changes nothing online.
@@ -69,11 +77,15 @@
   Prefer this when the user wants to check an ad before it goes live.
 - `kleinanzeigen_update`: update changed, all, or explicitly selected live ads.
 - `kleinanzeigen_delete`: delete only explicitly selected live ads (`adIds` or
-  `internalIds`). Deleted listings may not be reversible from the plugin.
+  `internalIds`), or online-only listings such as old copies and duplicates
+  (`onlineAdIds`). Deleted listings may not be reversible from the plugin.
 - `kleinanzeigen_download`: download new, all, or explicitly selected live ads
   into the local workspace.
 - `kleinanzeigen_extend`: extend all eligible live ads or explicitly selected
   IDs.
+
+Pass `timeoutMs: 600000` to every tool whose description asks for it; browser
+runs take minutes.
 
 Do not mix explicit ad IDs with selectors. For publish combinations, use
 `selectors`, for example `["changed", "due"]`.
