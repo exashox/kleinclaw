@@ -459,6 +459,13 @@ kleinanzeigen.de by hand. `apply` takes over selected online fields,
 the next `update` does not resend the same content. The check opens the live
 browser but changes nothing on Kleinanzeigen.
 
+`kleinanzeigen_reference_images` downloads the images of another online
+listing (`referenceAdId`, e.g. the old copy before a republish) in their online
+order into `.kleinclaw/reference-images` next to the miniclaw config and lists
+them next to the local images of one ad. The agent matches the pictures and
+writes the order with `kleinanzeigen_set_ad_images`; nothing changes online or
+in `ad.yaml`. Each call replaces the previous reference set.
+
 #### Two-way sync
 
 `kleinanzeigen_sync` works in two stages. First it reads "Meine Anzeigen" (the

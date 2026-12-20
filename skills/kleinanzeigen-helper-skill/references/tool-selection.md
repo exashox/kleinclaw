@@ -50,6 +50,9 @@
   unassigned and duplicate images to the trash and remove temporary folders.
 - `kleinanzeigen_image_preferences`: what was learned about the user's image
   order; read it before proposing an order; manage the user's image rules.
+- `kleinanzeigen_reference_images`: images of another online listing (the old
+  copy, a duplicate) in online order, to restore an image order. Run it before
+  deleting the old listing.
 - `kleinanzeigen_sync_check`: download one published ad temporarily and
   compare it with the local `ad.yaml`; `apply`/`applyImages` take over the
   online version. Opens the live browser, changes nothing online.

@@ -215,7 +215,7 @@ describe("kleinanzeigen plugin tools", () => {
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_browser_configure"), true);
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_draft_ad"), true);
     assert.equal(SIDE_EFFECT_TOOL_NAMES.has("kleinanzeigen_set_ad_active"), true);
-    assert.equal(tools.length, 28);
+    assert.equal(tools.length, 29);
     // Long browser runs ask for timeoutMs so agent harnesses do not stop them after 90 s;
     // quick tools accept it too, so a habitual timeoutMs does not fail the call.
     for (const tool of tools) {
@@ -229,6 +229,7 @@ describe("kleinanzeigen plugin tools", () => {
         "kleinanzeigen_extend",
         "kleinanzeigen_sync",
         "kleinanzeigen_sync_check",
+        "kleinanzeigen_reference_images",
         "kleinanzeigen_market_search",
         "kleinanzeigen_messages",
         "kleinanzeigen_send_message",
@@ -256,6 +257,7 @@ describe("kleinanzeigen plugin tools", () => {
         "kleinanzeigen_set_ad_images",
         "kleinanzeigen_assign_internal_ids",
         "kleinanzeigen_sync_check",
+        "kleinanzeigen_reference_images",
         "kleinanzeigen_sync",
         "kleinanzeigen_storage_cleanup",
         "kleinanzeigen_image_preferences",

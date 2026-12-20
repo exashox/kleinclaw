@@ -5154,6 +5154,101 @@ export async function syncCheckKleinanzeigenAd(params = {}, config = {}, { now =
   }
 }
 
+// Images of another online listing (e.g. the old copy before a republish), in
+// their online order. Only one reference set is kept at a time.
+const REFERENCE_IMAGES_DIR = path.join(".kleinclaw", "reference-images");
+
+export async function referenceImagesKleinanzeigenAd(params = {}, config = {}) {
+  if (params.confirm !== true) {
+    throw new Error("confirm must be true before opening the live browser for reference images");
+  }
+  const referenceAdId = String(params.referenceAdId ?? "").trim();
+  if (!/^\d{5,}$/.test(referenceAdId)) {
+    throw new Error("referenceAdId must be a numeric Kleinanzeigen ad ID");
+  }
+  const adConfigPath = await resolveSingleAdConfig(params, config);
+  if (!isYamlAdFile(adConfigPath)) {
+    throw new Error("reference_images currently supports only YAML ad configs");
+  }
+  const roots = await configuredAdRoots(config);
+  const root = roots.find((entry) => pathIsInside(adConfigPath, entry)) ?? path.dirname(adConfigPath);
+  const summary = parseAdSummary(await fs.readFile(adConfigPath, "utf8"));
+  const adDir = path.dirname(adConfigPath);
+
+  const cliConfig = resolveCliConfig(config);
+  await assertConfiguredFiles(cliConfig);
+  const configDir = path.dirname(cliConfig.configPath);
+  const download = await downloadOnlineAds([referenceAdId], cliConfig, {
+    timeoutMs: syncProcessTimeoutMs(params, cliConfig),
+  });
+  try {
+    const base = {
+      operation: "reference_images",
+      adPath: displayPathForAd(adConfigPath, root),
+      internalId: summary.internalId,
+      kleinanzeigenId: summary.id,
+      title: summary.title,
+      referenceAdId,
+      ...pageDiagnosticsField(download),
+    };
+    const onlineEntry = download.onlineById.get(referenceAdId);
+    if (!onlineEntry) {
+      return downloadFailurePayload(base, download, config, cliConfig);
+    }
+    const downloadedDir = path.dirname(onlineEntry.file);
+    const onlineImages = Array.isArray(onlineEntry.data.images)
+      ? onlineEntry.data.images.map(String)
+      : [];
+    const targetDir = path.join(configDir, REFERENCE_IMAGES_DIR);
+    await fs.rm(targetDir, { recursive: true, force: true });
+    await fs.mkdir(targetDir, { recursive: true, mode: 0o700 });
+    const referenceImages = [];
+    for (const image of onlineImages) {
+      const source = path.resolve(downloadedDir, image);
+      if (!pathIsInside(source, downloadedDir)) {
+        continue;
+      }
+      const position = referenceImages.length + 1;
+      const name = `${referenceAdId}-${String(position).padStart(2, "0")}` +
+        (path.extname(source).toLowerCase() || ".jpg");
+      await fs.copyFile(source, path.join(targetDir, name));
+      referenceImages.push({
+        position,
+        path: path.join(targetDir, name),
+        relativeToConfig: path.posix.join(".kleinclaw", "reference-images", name),
+      });
+    }
+    const localImages = (await resolveAdImageFiles(adConfigPath, summary.imageGlobs).catch(() => []))
+      .map((file, index) => ({
+        position: index + 1,
+        file: path.relative(adDir, file).split(path.sep).join("/"),
+        path: file,
+      }));
+    return {
+      ok: true,
+      ...base,
+      referenceTitle: typeof onlineEntry.data.title === "string" ? onlineEntry.data.title : null,
+      referenceImages,
+      localImages,
+      note: "online images are re-encoded by Kleinanzeigen; match them to local photos by " +
+        "looking at them, not by file content",
+      nextActions: referenceImages.length
+        ? [
+            "look at referenceImages and localImages and match each reference image to the " +
+              "local photo that shows the same picture",
+            "call kleinanzeigen_set_ad_images for this ad with the local files in reference " +
+              "order (orderSource: \"user\" when this order was the user's own)",
+            "show the user the new order; after approval run kleinanzeigen_update scoped to " +
+              "this ad with selector \"changed\" (keeps the Kleinanzeigen ID, free)",
+          ]
+        : ["the reference listing has no readable images; ask the user for the order"],
+      ...localSuccessProcessFields(),
+    };
+  } finally {
+    await download.cleanup();
+  }
+}
+
 const MAX_ONLINE_ONLY_REPORTED = 50;
 
 function countStatuses(results) {

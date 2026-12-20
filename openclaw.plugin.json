@@ -2,7 +2,7 @@
   "id": "kleinclaw",
   "name": "KleinClaw",
   "description": "Kleinanzeigen tools that can change live listings, edit local browser settings, and run the embedded miniclaw browser runtime with redacted output.",
-  "version": "0.5.22",
+  "version": "0.5.23",
   "activation": {
     "onStartup": true
   },
@@ -29,6 +29,7 @@
       "kleinanzeigen_set_ad_images",
       "kleinanzeigen_assign_internal_ids",
       "kleinanzeigen_sync_check",
+      "kleinanzeigen_reference_images",
       "kleinanzeigen_sync",
       "kleinanzeigen_storage_cleanup",
       "kleinanzeigen_image_preferences",

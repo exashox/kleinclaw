@@ -25,6 +25,7 @@ import {
   setKleinanzeigenAdFields,
   setKleinanzeigenAdImages,
   syncCheckKleinanzeigenAd,
+  referenceImagesKleinanzeigenAd,
   syncKleinanzeigenAds,
 } from "./cli.js";
 
@@ -41,6 +42,7 @@ export const SIDE_EFFECT_TOOL_NAMES = new Set([
   "kleinanzeigen_set_ad_images",
   "kleinanzeigen_assign_internal_ids",
   "kleinanzeigen_sync_check",
+  "kleinanzeigen_reference_images",
   "kleinanzeigen_sync",
   "kleinanzeigen_storage_cleanup",
   "kleinanzeigen_image_preferences",
@@ -204,6 +206,9 @@ export function buildKleinanzeigenApprovalDescription({ toolName, params = {}, c
   }
   if (operation === "image_preferences" && typeof params.rule === "string") {
     lines.push(`Image rule: ${truncateText(params.rule, 100)}`);
+  }
+  if (operation === "reference_images" && typeof params.referenceAdId === "string") {
+    lines.push(`Opens the live browser and downloads the images of listing ${truncateText(params.referenceAdId, 20)}`);
   }
   if (operation === "sync_check") {
     lines.push("Opens the live browser and downloads this ad to compare it");
@@ -1147,6 +1152,34 @@ function syncCheckTool(config) {
   });
 }
 
+function referenceImagesTool(config) {
+  return localTool(config, {
+    name: "kleinanzeigen_reference_images",
+    label: "Kleinanzeigen Reference Images",
+    description:
+      "Download the images of another online listing (e.g. the old copy before a republish " +
+      "or a duplicate) in their online order into .kleinclaw/reference-images, next to the " +
+      "local images of one ad. Use it to restore an image order: match the pictures, then " +
+      "kleinanzeigen_set_ad_images. Do this before deleting the old listing. Opens the live " +
+      "browser; nothing is changed on Kleinanzeigen or in the ad.",
+    parameters: objectSchema(
+      {
+        confirm: confirmSchema,
+        ...singleAdScopeProperties,
+        referenceAdId: {
+          type: "string",
+          pattern: "^[0-9]{5,}$",
+          description: "Kleinanzeigen ID of the listing whose image order to copy.",
+        },
+      },
+      ["confirm", "referenceAdId"],
+    ),
+    operation: "reference_images",
+    needsUserAction: true,
+    handler: (toolConfig, params) => referenceImagesKleinanzeigenAd(params, toolConfig),
+  });
+}
+
 function syncTool(config) {
   return localTool(config, {
     name: "kleinanzeigen_sync",
@@ -1352,6 +1385,7 @@ export const LONG_RUNNING_TOOL_NAMES = new Set([
   "kleinanzeigen_extend",
   "kleinanzeigen_sync",
   "kleinanzeigen_sync_check",
+  "kleinanzeigen_reference_images",
   "kleinanzeigen_market_search",
   "kleinanzeigen_messages",
   "kleinanzeigen_send_message",
@@ -1421,6 +1455,7 @@ export function createKleinanzeigenTools(config = {}) {
     setAdImagesTool(config),
     assignInternalIdsTool(config),
     syncCheckTool(config),
+    referenceImagesTool(config),
     syncTool(config),
     storageCleanupTool(config),
     imagePreferencesTool(config),

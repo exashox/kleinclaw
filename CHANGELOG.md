@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.23 - 2026-12-20
+
+- new tool `kleinanzeigen_reference_images`: downloads the images of another
+  online listing (`referenceAdId`, e.g. the old copy before a republish) in
+  online order into `.kleinclaw/reference-images` and lists them next to the
+  local images of one ad, so the agent can restore an image order with
+  `kleinanzeigen_set_ad_images` and a scoped `kleinanzeigen_update`
+- helper skill: how to restore a lost image order, and to do it before the old
+  listing is deleted
+
 ## 0.5.22 - 2026-12-20
 
 - every ad ID handed out or deleted is logged in

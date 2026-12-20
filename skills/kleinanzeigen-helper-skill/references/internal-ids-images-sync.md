@@ -67,6 +67,31 @@ and lists byte-identical photos only once (`skippedDuplicates`). Mention
 skipped duplicates to the user. Only `.jpg`, `.jpeg`, `.png`, and `.gif` are
 accepted; ask the user to convert other formats.
 
+### Restoring an image order from an older listing
+
+When the user says the image order got lost (for example after a republish)
+and the old listing is still online:
+
+1. Resolve the ad (`kleinanzeigen_find_ad`) and find the old Kleinanzeigen
+   ID: `previous_ids` in its ad.yaml, `.kleinclaw/ad-id-log.jsonl`
+   (`previousId`), or the user.
+2. Run `kleinanzeigen_reference_images` with `referenceAdId: "<old id>"`
+   (needs approval: it opens the live browser). It returns `referenceImages`
+   (the old listing's images in online order) and `localImages` (the ad's
+   photos).
+3. Look at both sets and match each reference image to the local photo that
+   shows the same picture. Online images are re-encoded and smaller, so match
+   by what they show, never by file name or size. Local photos without a
+   match go to the end; tell the user.
+4. Call `kleinanzeigen_set_ad_images` with the local files in that order and
+   `orderSource: "user"` (it was the user's order). An ad.yaml with a glob
+   such as `"*.jpg"` sorts by file name; the explicit list replaces it.
+5. Show the user the order, then run `kleinanzeigen_update` scoped to the ad
+   with `selector: "changed"`. That edits the live listing, keeps its ID and
+   costs nothing. Never republish or extend for this.
+6. Only afterwards delete the old listing with `onlineAdIds`. Once it is
+   deleted its order is gone; then ask the user for the order instead.
+
 ### Keeping storage small
 
 - Photos the user sends go into the inbox folder first. Assign them to an

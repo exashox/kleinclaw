@@ -16,6 +16,7 @@ import {
   setKleinanzeigenAdFields,
   setKleinanzeigenAdImages,
   syncCheckKleinanzeigenAd,
+  referenceImagesKleinanzeigenAd,
 } from "../src/cli.js";
 import { contentHashForAd } from "../miniclaw/dist/index.js";
 import { PublishingConfig } from "../miniclaw/dist/model/publishing-config.js";
@@ -424,6 +425,56 @@ describe("online sync check", () => {
     assert.equal(yaml.internal_id, 11);
     assert.equal(contentHashForAd(yaml), yaml.content_hash, "synced ad must not count as changed");
     assert.equal(await fs.readFile(path.join(directory, "online-02.jpg"), "utf8"), "online two");
+  });
+
+  it("lists reference images of another listing in online order", async () => {
+    const { tmp, directory, runConfig } = await syncWorkspace();
+    const old = runConfig.commandRunner;
+    const config = {
+      ...runConfig,
+      commandRunner: async (...args) => {
+        const argv = args[0];
+        const result = await old(...args);
+        const dirArg = argv.find((arg) => arg.startsWith("--download-dir="));
+        if (dirArg) {
+          const target = path.join(dirArg.slice("--download-dir=".length), "ad_3100000099_old");
+          await fs.mkdir(target, { recursive: true });
+          await fs.writeFile(path.join(target, "b.jpg"), "old first");
+          await fs.writeFile(path.join(target, "a.jpg"), "old second");
+          await fs.writeFile(
+            path.join(target, "ad_3100000099.yaml"),
+            "id: 3100000099\ntitle: Kinderfahrrad alt\nimages:\n  - b.jpg\n  - a.jpg\n",
+            "utf8",
+          );
+        }
+        return result;
+      },
+    };
+    const before = await fs.readFile(path.join(directory, "ad.yaml"), "utf8");
+
+    const result = await referenceImagesKleinanzeigenAd(
+      { confirm: true, internalIds: [11], referenceAdId: "3100000099" },
+      config,
+    );
+
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.referenceTitle, "Kinderfahrrad alt");
+    assert.deepEqual(
+      result.referenceImages.map((entry) => entry.relativeToConfig),
+      [
+        ".kleinclaw/reference-images/3100000099-01.jpg",
+        ".kleinclaw/reference-images/3100000099-02.jpg",
+      ],
+    );
+    assert.equal(await fs.readFile(result.referenceImages[0].path, "utf8"), "old first");
+    assert.deepEqual(result.localImages.map((entry) => entry.file), ["local-1.jpg"]);
+    assert.equal(await fs.readFile(path.join(directory, "ad.yaml"), "utf8"), before);
+    const leftovers = (await fs.readdir(tmp)).filter((name) => name.startsWith(".kleinclaw-sync-"));
+    assert.deepEqual(leftovers, []);
+    await assert.rejects(
+      referenceImagesKleinanzeigenAd({ confirm: true, internalIds: [11], referenceAdId: "x" }, config),
+      /referenceAdId must be a numeric/,
+    );
   });
 
   it("refuses ads that were never published", async () => {

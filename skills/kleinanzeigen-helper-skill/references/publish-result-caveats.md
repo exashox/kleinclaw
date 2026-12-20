@@ -34,6 +34,9 @@
   means the publish worked and only the cleanup failed. Do not publish again.
   Delete the old listing yourself: `kleinanzeigen_delete` with
   `onlineAdIds: ["<old id>"]` (after the user confirms). Then tell the user.
+  If the image order matters, restore it from the old listing first
+  (`kleinanzeigen_reference_images`, see Image order); after deleting it the
+  old order is gone.
 - `onlineAdIds` is for listings that exist only online: the old copy after a
   republish, or duplicates. Find them with `kleinanzeigen_download`
   `selector: "new"` (online ads missing locally) or by asking the user. The
