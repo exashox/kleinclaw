@@ -565,8 +565,8 @@ describe("storage cleanup", () => {
       { internalId: 2, title: "Bürostuhl mit Armlehnen", files: ["x.jpg", "x2.jpg"] },
     ]);
     const duplicate = report.items.find((item) => item.reason === "duplicate");
-    assert.equal(duplicate.path, path.join("lamp", "a-copy.jpg"));
-    assert.equal(duplicate.duplicateOf, path.join("lamp", "a.jpg"));
+    assert.equal(duplicate.path, path.posix.join("lamp", "a-copy.jpg"));
+    assert.equal(duplicate.duplicateOf, path.posix.join("lamp", "a.jpg"));
     assert.ok(await exists(path.join(lamp, "old.jpg")), "report only must not move anything");
 
     await assert.rejects(cleanupKleinanzeigenStorage({ apply: true }, config, { now }), /confirm/);

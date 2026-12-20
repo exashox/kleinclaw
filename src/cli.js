@@ -563,12 +563,15 @@ async function resolveWritableAdDirectory(directory, config = {}) {
     : path.resolve(roots[0], rawDirectory);
   const parent = await nearestExistingParent(candidate);
   const resolvedParent = await realPath(parent);
+  // Rebuild the candidate on the real parent, so short (8.3) or linked paths
+  // compare equal to the real roots.
+  const resolvedCandidate = path.join(resolvedParent, path.relative(parent, candidate));
   const matchingRoot = roots.find((root) => pathIsInside(resolvedParent, root));
-  if (!matchingRoot || !pathIsInside(candidate, matchingRoot)) {
+  if (!matchingRoot || !pathIsInside(resolvedCandidate, matchingRoot)) {
     throw new Error("directory is outside configured adRoots");
   }
 
-  return { directory: candidate, root: matchingRoot };
+  return { directory: resolvedCandidate, root: matchingRoot };
 }
 
 async function resolveAdConfigInDirectory(directory) {
@@ -1066,7 +1069,7 @@ function displayWorkspaceBrowserPath(filePath, baseDir) {
   const resolved = path.resolve(baseDir, filePath);
   const relative = path.relative(baseDir, resolved);
   if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
-    return relative || ".";
+    return relative ? toPosixPath(relative) : ".";
   }
   return `[redacted-path]/${path.basename(resolved)}`;
 }
@@ -1736,10 +1739,15 @@ function buildOperationOutcome({ operation, result, rawText, beforeSnapshots, af
   };
 }
 
+// Agent-facing relative paths always use "/" so they read the same on Windows.
+function toPosixPath(value) {
+  return value.split(path.sep).join("/");
+}
+
 function displayPathForAd(filePath, root) {
   const relative = path.relative(root, filePath);
   return relative && !relative.startsWith("..") && !path.isAbsolute(relative)
-    ? relative
+    ? toPosixPath(relative)
     : path.basename(filePath);
 }
 
@@ -2053,7 +2061,7 @@ export async function listKleinanzeigenAds(config = {}, params = {}) {
   for (const root of resolvedRoots) {
     for (const adConfigPath of await findAdFiles(root, { maxFiles: maxResults * 4 })) {
       const directory = path.dirname(adConfigPath);
-      const relDir = path.relative(root, directory);
+      const relDir = toPosixPath(path.relative(root, directory));
       const text = await fs.readFile(adConfigPath, "utf8");
       const summary = parseAdSummary(text);
       const haystack = [
@@ -2562,9 +2570,9 @@ export async function listKleinanzeigenImages(params = {}, config = {}) {
       }
       const info = await inspectImageFile(fullPath);
       images.push({
-        file: path.relative(resolvedDirectory, fullPath),
+        file: toPosixPath(path.relative(resolvedDirectory, fullPath)),
         adRootPath: displayPathForAd(fullPath, root),
-        glob: path.relative(resolvedDirectory, fullPath),
+        glob: toPosixPath(path.relative(resolvedDirectory, fullPath)),
         ...info,
       });
     }

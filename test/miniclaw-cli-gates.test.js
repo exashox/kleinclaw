@@ -346,7 +346,10 @@ describe("miniclaw CLI browser gates", () => {
     }
   });
 
-  it("closes live side effects before exiting on SIGINT and SIGTERM", async () => {
+  // Windows kills the child on kill("SIGINT"), so no signal handler can run.
+  it("closes live side effects before exiting on SIGINT and SIGTERM", {
+    skip: process.platform === "win32" && "POSIX signals not delivered on Windows",
+  }, async () => {
     await runSignalCleanupSmoke("SIGINT", 130);
     await runSignalCleanupSmoke("SIGTERM", 143);
   });

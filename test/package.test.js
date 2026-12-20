@@ -13,6 +13,22 @@ import { BUILTIN_CATEGORIES } from "../miniclaw/dist/resources/categories.js";
 import { createKleinanzeigenTools } from "../src/tools.js";
 
 const execFileAsync = promisify(execFile);
+// Windows cannot execFile npm.cmd directly and needs admin rights for dir
+// symlinks, so go through the shell and use junctions there.
+const isWindows = process.platform === "win32";
+const DIR_LINK_TYPE = isWindows ? "junction" : "dir";
+// Git for Windows puts GNU tar first in PATH, which reads "C:" as a remote host.
+const TAR = isWindows
+  ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
+  : "tar";
+
+function execNpm(args, options) {
+  if (!isWindows) {
+    return execFileAsync("npm", args, options);
+  }
+  const quoted = args.map((arg) => (/[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg));
+  return execFileAsync("npm.cmd", quoted, { ...options, shell: true });
+}
 const allowedDependencies = {
   "decimal.js": "^10.6.0",
   glob: "^13.0.6",
@@ -24,8 +40,7 @@ const allowedDevDependencies = {
 };
 
 async function npmPackDryRunFiles() {
-  const { stdout } = await execFileAsync(
-    "npm",
+  const { stdout } = await execNpm(
     ["pack", "--dry-run", "--json", "--ignore-scripts"],
     {
       cwd: process.cwd(),
@@ -73,7 +88,7 @@ async function linkRuntimeDependencies(root) {
     await fs.symlink(
       path.join(process.cwd(), "node_modules", dependency),
       path.join(nodeModules, dependency),
-      "dir",
+      DIR_LINK_TYPE,
     );
   }
 }
@@ -204,8 +219,9 @@ describe("package install boundary", () => {
       );
       await fs.copyFile("index.js", path.join(tmp, "index.js"));
       await fs.cp("src", path.join(tmp, "src"), { recursive: true });
-      await fs.symlink(path.join(process.cwd(), "miniclaw"), path.join(tmp, "miniclaw"), "dir");
+      await fs.symlink(path.join(process.cwd(), "miniclaw"), path.join(tmp, "miniclaw"), DIR_LINK_TYPE);
       await writeFakeOpenClawSdk(tmp);
+      await linkRuntimeDependencies(tmp);
 
       const imported = await importEntrypoint(path.join(tmp, "index.js"));
       const entry = imported.default;
@@ -249,8 +265,7 @@ describe("package install boundary", () => {
         ].join("\n"),
         { encoding: "utf8", mode: 0o600 },
       );
-      const { stdout } = await execFileAsync(
-        "npm",
+      const { stdout } = await execNpm(
         ["pack", "--json", "--ignore-scripts", "--pack-destination", packDir],
         {
           cwd: process.cwd(),
@@ -260,7 +275,7 @@ describe("package install boundary", () => {
       const [pack] = JSON.parse(stdout);
       const tarballPath = path.join(packDir, pack.filename);
 
-      await execFileAsync("tar", ["-xzf", tarballPath, "-C", extractDir]);
+      await execFileAsync(TAR, ["-xzf", tarballPath, "-C", extractDir]);
       const packageRoot = path.join(extractDir, "package");
       await writeFakeOpenClawSdk(packageRoot);
       await linkRuntimeDependencies(packageRoot);

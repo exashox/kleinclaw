@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { TMP_ROOT } from "./helpers/tmp-root.js";
 import {
   createCommandRunner,
   createKleinClawPluginEntry,
@@ -50,7 +50,7 @@ describe("kleinanzeigen plugin tools", () => {
     entry.register(api);
 
     assert.equal(entry.id, "kleinclaw");
-    assert.equal(registeredTools.length, 16);
+    assert.equal(registeredTools.length, createKleinanzeigenTools().length);
     assert.deepEqual(
       registeredTools.map(({ tool }) => tool.name),
       createKleinanzeigenTools().map((tool) => tool.name),
@@ -141,7 +141,7 @@ describe("kleinanzeigen plugin tools", () => {
   });
 
   it("passes a plugin-scoped sanitized environment to tool commands", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-plugin-env-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-plugin-env-"));
     const configPath = path.join(tmp, "config.yaml");
     const originalPath = process.env.PATH;
     const originalDisplay = process.env.DISPLAY;
@@ -382,7 +382,7 @@ describe("kleinanzeigen plugin tools", () => {
   });
 
   it("runs a mock CLI and returns sanitized output", async () => {
-    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "kleinclaw-test-"));
+    const tmp = await fs.mkdtemp(path.join(TMP_ROOT, "kleinclaw-test-"));
     const mockCli = path.join(tmp, "mock-cli.mjs");
     const mockConfig = path.join(tmp, "config.yaml");
     await fs.writeFile(mockConfig, "not read by the plugin\n", "utf8");
@@ -391,7 +391,7 @@ describe("kleinanzeigen plugin tools", () => {
       [
         "#!/usr/bin/env node",
         "console.log(process.argv.slice(2).join(' '));",
-        `console.log('using ${mockConfig}');`,
+        `console.log(${JSON.stringify(`using ${mockConfig}`)});`,
         "console.error('password: should-not-leak');",
       ].join("\n"),
       "utf8",

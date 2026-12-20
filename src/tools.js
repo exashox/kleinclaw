@@ -74,7 +74,7 @@ function relativeConfiguredPath(value, config = {}) {
     const rootResolved = path.resolve(root);
     const relative = path.relative(rootResolved, resolved);
     if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
-      return relative || path.basename(rootResolved);
+      return relative ? relative.split(path.sep).join("/") : path.basename(rootResolved);
     }
   }
 

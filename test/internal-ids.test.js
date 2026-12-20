@@ -210,7 +210,7 @@ describe("ad image order", () => {
     );
 
     assert.deepEqual(result.images, ["front _1_.jpg", "b-detail.jpg", "a-side.jpg"]);
-    assert.deepEqual(result.copied, [{ from: path.join("inbox", "front (1).jpg"), to: "front _1_.jpg" }]);
+    assert.deepEqual(result.copied, [{ from: path.posix.join("inbox", "front (1).jpg"), to: "front _1_.jpg" }]);
     assert.deepEqual(result.unlistedImages, ["old.jpg"]);
     assert.deepEqual(result.previousImages, ["*.jpg"]);
     const yaml = parseYaml(await fs.readFile(path.join(directory, "ad.yaml"), "utf8"));
@@ -219,7 +219,7 @@ describe("ad image order", () => {
     assert.equal(await fs.readFile(path.join(directory, "front _1_.jpg"), "utf8"), "front");
 
     // Inbox photos are moved, so nothing unassigned stays behind.
-    assert.deepEqual(result.movedSources, [path.join("inbox", "front (1).jpg")]);
+    assert.deepEqual(result.movedSources, [path.posix.join("inbox", "front (1).jpg")]);
     await assert.rejects(fs.stat(path.join(inbox, "front (1).jpg")), /ENOENT/);
 
     // The same photo sent again under another name reuses the existing file.
