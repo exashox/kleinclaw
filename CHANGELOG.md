@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.27 - 2026-12-20
+
+- hung-tab recovery opens the fresh tab before it closes the hung one. Closing
+  the last tab first made Chromium exit and the browser add-on restart it in
+  the middle of the run
+
 ## 0.5.26 - 2026-12-20
 
 - update: after "Anzeige speichern" Kleinanzeigen now offers a paid

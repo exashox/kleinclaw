@@ -121,7 +121,7 @@ export declare class CdpLocator implements WebLocator {
 type ProbedPage = Pick<CdpPage, "init" | "close" | "target"> & {
     client: Pick<CdpClient, "send">;
 };
-export declare function responsivePages<T extends ProbedPage>(pages: T[], timeoutMs: number): Promise<T[]>;
+export declare function responsivePages<T extends ProbedPage>(pages: T[], timeoutMs: number, openFreshPage?: () => Promise<T>): Promise<T[]>;
 export declare class CdpContext {
     private readonly endpoint;
     private readonly timeoutMs;

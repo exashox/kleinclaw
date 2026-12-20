@@ -988,7 +988,11 @@ async function initializedPagesFromTargets(
   const targets = (await listTargets(endpoint, timeoutMs))
     .filter((target) => target.type === "page" && target.webSocketDebuggerUrl);
   const pages = targets.map((target) => new CdpPage(endpoint, target, timeoutMs));
-  return await responsivePages(pages, timeoutMs);
+  return await responsivePages(pages, timeoutMs, async () => {
+    const page = new CdpPage(endpoint, await createTarget(endpoint, timeoutMs), timeoutMs);
+    await page.init();
+    return page;
+  });
 }
 
 type ProbedPage = Pick<CdpPage, "init" | "close" | "target"> & {
@@ -998,6 +1002,7 @@ type ProbedPage = Pick<CdpPage, "init" | "close" | "target"> & {
 export async function responsivePages<T extends ProbedPage>(
   pages: T[],
   timeoutMs: number,
+  openFreshPage?: () => Promise<T>,
 ): Promise<T[]> {
   const usable = await Promise.all(pages.map(async (page) => {
     try {
@@ -1009,14 +1014,26 @@ export async function responsivePages<T extends ProbedPage>(
       );
       return true;
     } catch {
-      // A hung tab (renderer stuck after an earlier run) blocks every later
-      // navigation. Close it; the session opens a fresh tab instead.
-      console.error(`Closed an unresponsive browser tab: ${redactedTargetUrl(page.target.url)}`);
-      await page.close();
       return false;
     }
   }));
-  return pages.filter((_, index) => usable[index]);
+  const hung = pages.filter((_, index) => !usable[index]);
+  const kept = pages.filter((_, index) => usable[index]);
+  if (!hung.length) {
+    return kept;
+  }
+  // Open the replacement first: closing the last tab makes Chromium exit, and
+  // the browser add-on restarts it in the middle of the run.
+  if (!kept.length && openFreshPage) {
+    kept.push(await openFreshPage());
+  }
+  for (const page of hung) {
+    // A hung tab (renderer stuck after an earlier run) blocks every later
+    // navigation, so it goes.
+    console.error(`Closed an unresponsive browser tab: ${redactedTargetUrl(page.target.url)}`);
+    await page.close();
+  }
+  return kept;
 }
 
 const RESPONSIVE_PROBE_TIMEOUT_MS = 8000;
